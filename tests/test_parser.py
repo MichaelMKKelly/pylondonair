@@ -1,0 +1,338 @@
+"""Tests for the pure parsing functions (no network)."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from pylondonair.const import DEFAULT_TIME_TO_LIVE, NO_SPECIES_DATA
+from pylondonair.errors import LondonAirUpdateError
+from pylondonair.models import LondonAirData, Pollutant, Site
+from pylondonair.parser import (
+    _as_list,
+    _authority_status,
+    _derive_site_name,
+    _get_str,
+    _most_common,
+    _optional_str,
+    _parse_bulletin_date,
+    _parse_time_to_live,
+    _site_status,
+    _to_int,
+    parse_london_air_data,
+)
+from tests.payloads import make_authority, make_payload, make_site, make_species
+
+_LONDON_TZ = ZoneInfo("Europe/London")
+
+
+def make_site_model(status: str, pollutants: tuple[Pollutant, ...] = ()) -> Site:
+    """Build a :class:`Site` model for status-aggregation tests."""
+    return Site(
+        site_code="c",
+        site_name="n",
+        site_type="t",
+        latitude="lat",
+        longitude="lon",
+        updated=datetime(2017, 8, 3, 3, 0, 0, tzinfo=_LONDON_TZ),
+        pollutants=pollutants,
+        status=status,
+        number_of_pollutants=len(pollutants),
+    )
+
+
+class TestParseLondonAirData:
+    def test_full_payload(self, payload: dict[str, Any]) -> None:
+        data = parse_london_air_data(payload)
+        assert isinstance(data, LondonAirData)
+        assert data.group_name == "London"
+        assert data.time_to_live == 38
+        assert set(data.authorities) == {"Merton", "Sutton"}
+
+        merton = data.authorities["Merton"]
+        assert merton.code == "24"
+        assert merton.centre_latitude == "51.415672"
+        assert merton.centre_longitude == "-0.191814"
+        assert merton.centre_latitude_wgs84 == "6695153.285882"
+        assert merton.centre_longitude_wgs84 == "-21352.636807"
+        assert len(merton.sites) == 2
+        assert merton.status == "Low"
+
+        me2 = merton.sites[0]
+        assert me2.site_code == "ME2"
+        assert me2.site_name == "Merton Road"
+        assert me2.site_type == "Roadside"
+        assert me2.latitude == "51.4161384794862"
+        assert me2.longitude == "-0.192230805042824"
+        assert me2.latitude_wgs84 == "6695236.54926"
+        assert me2.longitude_wgs84 == "-21399.0353321"
+        assert me2.number_of_pollutants == 2
+        assert me2.status == "Low"  # Low/Moderate tie -> first in payload order
+        assert [p.code for p in me2.pollutants] == ["PM10", "NO2"]
+        assert me2.pollutants[0].summary == "PM10 is Low"
+        assert me2.pollutants[0].index_source == "Trigger"
+        assert me2.updated == datetime(2017, 8, 3, 3, 0, 0, tzinfo=_LONDON_TZ)
+
+        me1 = merton.sites[1]
+        assert me1.site_name == "Central"
+        assert me1.number_of_pollutants == 1
+        assert me1.status == "Low"
+        assert me1.latitude_wgs84 is None  # absent in fixture
+        assert me1.longitude_wgs84 is None
+
+        sutton = data.authorities["Sutton"]
+        assert sutton.code == "25"
+        assert sutton.centre_latitude_wgs84 is None  # absent in fixture
+        assert sutton.status == "Very high"
+        su1 = sutton.sites[0]
+        assert su1.site_name == "High Street"
+        assert su1.number_of_pollutants == 2  # "No data" O3 skipped
+        assert [p.code for p in su1.pollutants] == ["PM10", "NO2"]
+
+    def test_missing_hourly_index(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="HourlyAirQualityIndex"):
+            parse_london_air_data({})
+
+    def test_hourly_index_not_dict(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="HourlyAirQualityIndex"):
+            parse_london_air_data({"HourlyAirQualityIndex": []})
+
+    def test_missing_local_authority(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="LocalAuthority"):
+            parse_london_air_data(make_payload(None))
+
+    def test_local_authority_as_single_dict(self) -> None:
+        authority = make_authority("Solo", sites=make_site(species=make_species()))
+        data = parse_london_air_data(make_payload(authority))
+        assert set(data.authorities) == {"Solo"}
+
+    def test_local_authority_invalid_type(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="object or array"):
+            parse_london_air_data(make_payload("not-a-list"))
+
+    def test_authority_not_dict(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="LocalAuthority entry"):
+            parse_london_air_data(make_payload(["not-a-dict"]))
+
+    def test_site_not_dict(self) -> None:
+        authority = make_authority("Test", sites=["not-a-dict"])
+        with pytest.raises(LondonAirUpdateError, match="Site entry"):
+            parse_london_air_data(make_payload(authority))
+
+    def test_species_not_dict(self) -> None:
+        site = make_site(species=["not-a-dict"])
+        authority = make_authority("Test", sites=site)
+        with pytest.raises(LondonAirUpdateError, match="Species entry"):
+            parse_london_air_data(make_payload(authority))
+
+    def test_site_absent(self) -> None:
+        authority = make_authority("Test", sites=None)
+        data = parse_london_air_data(make_payload(authority))
+        assert data.authorities["Test"].sites == ()
+        assert data.authorities["Test"].status is None
+
+    def test_species_absent(self) -> None:
+        site = make_site(species=None)
+        authority = make_authority("Test", sites=site)
+        data = parse_london_air_data(make_payload(authority))
+        site_model = data.authorities["Test"].sites[0]
+        assert site_model.pollutants == ()
+        assert site_model.status == NO_SPECIES_DATA
+        assert site_model.number_of_pollutants == 0
+
+    def test_index_source_absent(self) -> None:
+        site = make_site(species=make_species(index_source=None))
+        authority = make_authority("Test", sites=site)
+        data = parse_london_air_data(make_payload(authority))
+        assert data.authorities["Test"].sites[0].pollutants[0].index_source is None
+
+    def test_custom_group_name(self) -> None:
+        authority = make_authority("Test", sites=make_site(species=make_species()))
+        data = parse_london_air_data(make_payload(authority, group_name="Bristol"))
+        assert data.group_name == "Bristol"
+
+    def test_authority_wgs84_absent(self) -> None:
+        authority = make_authority(
+            "Test", sites=make_site(species=make_species()), include_wgs84=False
+        )
+        data = parse_london_air_data(make_payload(authority))
+        auth = data.authorities["Test"]
+        assert auth.centre_latitude_wgs84 is None
+        assert auth.centre_longitude_wgs84 is None
+
+
+class TestDeriveSiteName:
+    def test_with_separator(self) -> None:
+        assert _derive_site_name("Merton - Merton Road") == "Merton Road"
+
+    def test_without_separator(self) -> None:
+        assert _derive_site_name("JustAName") == "JustAName"
+
+    def test_multiple_separators(self) -> None:
+        assert _derive_site_name("A - B - C") == "C"
+
+
+class TestParseBulletinDate:
+    def test_valid(self) -> None:
+        result = _parse_bulletin_date("2017-08-03 03:00:00")
+        assert result == datetime(2017, 8, 3, 3, 0, 0, tzinfo=_LONDON_TZ)
+        assert result.utcoffset() is not None
+
+    def test_missing(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="BulletinDate"):
+            _parse_bulletin_date(None)
+
+    def test_empty_string(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="BulletinDate"):
+            _parse_bulletin_date("")
+
+    def test_non_string(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="BulletinDate"):
+            _parse_bulletin_date(12345)
+
+    def test_unparseable(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Unparseable"):
+            _parse_bulletin_date("not-a-date")
+
+
+class TestParseTimeToLive:
+    def test_numeric_string(self) -> None:
+        assert _parse_time_to_live({"@TimeToLive": "38"}) == 38
+
+    def test_int(self) -> None:
+        assert _parse_time_to_live({"@TimeToLive": 38}) == 38
+
+    def test_missing(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.WARNING):
+            result = _parse_time_to_live({})
+        assert result == DEFAULT_TIME_TO_LIVE
+        assert "TimeToLive" in caplog.text
+
+    def test_non_numeric(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.WARNING):
+            result = _parse_time_to_live({"@TimeToLive": "abc"})
+        assert result == DEFAULT_TIME_TO_LIVE
+        assert "TimeToLive" in caplog.text
+
+    def test_bool(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.WARNING):
+            result = _parse_time_to_live({"@TimeToLive": True})
+        assert result == DEFAULT_TIME_TO_LIVE
+
+
+class TestToInt:
+    def test_int(self) -> None:
+        assert _to_int(38) == 38
+
+    def test_bool(self) -> None:
+        assert _to_int(True) is None
+
+    def test_numeric_string(self) -> None:
+        assert _to_int("38") == 38
+
+    def test_non_numeric_string(self) -> None:
+        assert _to_int("abc") is None
+
+    def test_float(self) -> None:
+        assert _to_int(38.5) is None
+
+    def test_none(self) -> None:
+        assert _to_int(None) is None
+
+
+class TestAsList:
+    def test_none(self) -> None:
+        assert _as_list(None) == []
+
+    def test_dict(self) -> None:
+        value = {"a": 1}
+        assert _as_list(value) == [value]
+
+    def test_list(self) -> None:
+        value = [1, 2]
+        assert _as_list(value) == value
+
+    def test_invalid(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="object or array"):
+            _as_list("not-a-list")
+
+
+class TestGetStr:
+    def test_string(self) -> None:
+        assert _get_str({"k": "v"}, "k") == "v"
+
+    def test_missing(self) -> None:
+        assert _get_str({}, "k") == ""
+
+    def test_none_value(self) -> None:
+        assert _get_str({"k": None}, "k") == ""
+
+    def test_non_string(self) -> None:
+        assert _get_str({"k": 42}, "k") == "42"
+
+
+class TestOptionalStr:
+    def test_string(self) -> None:
+        assert _optional_str({"k": "v"}, "k") == "v"
+
+    def test_missing(self) -> None:
+        assert _optional_str({}, "k") is None
+
+    def test_none_value(self) -> None:
+        assert _optional_str({"k": None}, "k") is None
+
+    def test_non_string(self) -> None:
+        assert _optional_str({"k": 42}, "k") == "42"
+
+
+class TestSiteStatus:
+    def test_empty(self) -> None:
+        assert _site_status(()) == NO_SPECIES_DATA
+
+    def test_most_common(self) -> None:
+        pollutants = (
+            Pollutant("A", "a", "Low", "1", "A is Low"),
+            Pollutant("B", "b", "Moderate", "2", "B is Moderate"),
+            Pollutant("C", "c", "Low", "3", "C is Low"),
+        )
+        assert _site_status(pollutants) == "Low"
+
+    def test_tie_first_in_order(self) -> None:
+        pollutants = (
+            Pollutant("A", "a", "Moderate", "1", "A is Moderate"),
+            Pollutant("B", "b", "Low", "2", "B is Low"),
+        )
+        assert _site_status(pollutants) == "Moderate"
+
+
+class TestAuthorityStatus:
+    def test_no_sites(self) -> None:
+        assert _authority_status(()) is None
+
+    def test_all_sentinel(self) -> None:
+        sites = (make_site_model(NO_SPECIES_DATA),)
+        assert _authority_status(sites) is None
+
+    def test_mixed_excludes_sentinel(self) -> None:
+        sites = (
+            make_site_model("Low"),
+            make_site_model("Moderate"),
+            make_site_model("Low"),
+            make_site_model(NO_SPECIES_DATA),
+        )
+        assert _authority_status(sites) == "Low"
+
+
+class TestMostCommon:
+    def test_clear_winner(self) -> None:
+        assert _most_common(["a", "b", "a"]) == "a"
+
+    def test_tie_first(self) -> None:
+        assert _most_common(["b", "a"]) == "b"
+
+    def test_single(self) -> None:
+        assert _most_common(["x"]) == "x"

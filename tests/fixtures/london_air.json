@@ -1,0 +1,96 @@
+{
+  "HourlyAirQualityIndex": {
+    "@GroupName": "London",
+    "@TimeToLive": "38",
+    "LocalAuthority": [
+      {
+        "@LocalAuthorityCode": "24",
+        "@LocalAuthorityName": "Merton",
+        "@LaCentreLatitude": "51.415672",
+        "@LaCentreLongitude": "-0.191814",
+        "@LaCentreLatitudeWGS84": "6695153.285882",
+        "@LaCentreLongitudeWGS84": "-21352.636807",
+        "Site": [
+          {
+            "@BulletinDate": "2017-08-03 03:00:00",
+            "@SiteCode": "ME2",
+            "@SiteName": "Merton - Merton Road",
+            "@SiteType": "Roadside",
+            "@Latitude": "51.4161384794862",
+            "@Longitude": "-0.192230805042824",
+            "@LatitudeWGS84": "6695236.54926",
+            "@LongitudeWGS84": "-21399.0353321",
+            "Species": [
+              {
+                "@SpeciesCode": "PM10",
+                "@SpeciesDescription": "PM10 Particulate",
+                "@AirQualityIndex": "2",
+                "@AirQualityBand": "Low",
+                "@IndexSource": "Trigger"
+              },
+              {
+                "@SpeciesCode": "NO2",
+                "@SpeciesDescription": "Nitrogen Dioxide",
+                "@AirQualityIndex": "3",
+                "@AirQualityBand": "Moderate",
+                "@IndexSource": "Trigger"
+              }
+            ]
+          },
+          {
+            "@BulletinDate": "2017-08-03 03:00:00",
+            "@SiteCode": "ME1",
+            "@SiteName": "Merton - Central",
+            "@SiteType": "Urban Background",
+            "@Latitude": "51.410000",
+            "@Longitude": "-0.180000",
+            "Species": {
+              "@SpeciesCode": "O3",
+              "@SpeciesDescription": "Ozone",
+              "@AirQualityIndex": "1",
+              "@AirQualityBand": "Low",
+              "@IndexSource": "Model"
+            }
+          }
+        ]
+      },
+      {
+        "@LocalAuthorityCode": "25",
+        "@LocalAuthorityName": "Sutton",
+        "@LaCentreLatitude": "51.360000",
+        "@LaCentreLongitude": "-0.190000",
+        "Site": {
+          "@BulletinDate": "2017-08-03 03:00:00",
+          "@SiteCode": "SU1",
+          "@SiteName": "Sutton - High Street",
+          "@SiteType": "Roadside",
+          "@Latitude": "51.360000",
+          "@Longitude": "-0.190000",
+          "Species": [
+            {
+              "@SpeciesCode": "PM10",
+              "@SpeciesDescription": "PM10 Particulate",
+              "@AirQualityIndex": "5",
+              "@AirQualityBand": "Very high",
+              "@IndexSource": "Trigger"
+            },
+            {
+              "@SpeciesCode": "NO2",
+              "@SpeciesDescription": "Nitrogen Dioxide",
+              "@AirQualityIndex": "5",
+              "@AirQualityBand": "Very high",
+              "@IndexSource": "Trigger"
+            },
+            {
+              "@SpeciesCode": "O3",
+              "@SpeciesDescription": "Ozone",
+              "@AirQualityIndex": "0",
+              "@AirQualityBand": "No data",
+              "@IndexSource": ""
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

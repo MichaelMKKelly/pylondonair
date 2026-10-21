@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: London Air integration issue (Home Assistant Core)
+    url: https://github.com/home-assistant/core/issues/new?labels=integration%3A+london_air
+    about: >
+      Issues about the Home Assistant london_air integration belong in
+      home-assistant/core, not here. This repository is only the pylondonair
+      client library.

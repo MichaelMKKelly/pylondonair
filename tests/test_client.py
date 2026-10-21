@@ -1,0 +1,220 @@
+"""Tests for the async client.
+
+The network is mocked by injecting a lightweight :class:`FakeSession` through
+the client's session-injection seam. This keeps the tests hermetic (no live
+network) and avoids depending on ``aioresponses``, which is incompatible with
+modern ``aiohttp`` (>= 3.13) because it constructs ``ClientResponse`` directly.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import aiohttp
+import pytest
+
+from pylondonair import LondonAirClient
+from pylondonair.const import BASE_URL, DEFAULT_TIMEOUT
+from pylondonair.errors import LondonAirConnectionError, LondonAirUpdateError
+
+URL = f"{BASE_URL}/Hourly/MonitoringIndex/GroupName=London/Json"
+
+
+class FakeResponse:
+    """A minimal stand-in for ``aiohttp.ClientResponse``."""
+
+    def __init__(self, status: int = 200, body: str = "") -> None:
+        self.status = status
+        self._body = body
+
+    async def text(self) -> str:
+        return self._body
+
+
+class _ResponseContext:
+    """Async context manager yielding a :class:`FakeResponse`."""
+
+    def __init__(self, response: FakeResponse) -> None:
+        self._response = response
+
+    async def __aenter__(self) -> FakeResponse:
+        return self._response
+
+    async def __aexit__(self, *exc_info: object) -> bool:
+        return False
+
+
+class FakeSession:
+    """A minimal stand-in for ``aiohttp.ClientSession``.
+
+    Records each request and returns a canned response or raises a canned
+    exception, so the client's request and error-mapping logic can be tested
+    without a real network.
+    """
+
+    def __init__(
+        self,
+        response: FakeResponse | None = None,
+        exception: BaseException | None = None,
+    ) -> None:
+        self._response = response or FakeResponse()
+        self._exception = exception
+        self.requests: list[tuple[str, dict[str, Any]]] = []
+        self.closed = False
+
+    def get(self, url: str, **kwargs: Any) -> _ResponseContext:
+        self.requests.append((url, kwargs))
+        if self._exception is not None:
+            raise self._exception
+        return _ResponseContext(self._response)
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def _body(payload: dict[str, Any]) -> str:
+    return json.dumps(payload)
+
+
+class TestAsyncUpdate:
+    async def test_success(self, payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(payload)))
+        client = LondonAirClient(session=session)
+        data = await client.async_update()
+        assert data.group_name == "London"
+        assert data.time_to_live == 38
+        assert "Merton" in data.authorities
+        assert session.requests[0][0] == URL
+
+    async def test_http_404(self) -> None:
+        session = FakeSession(response=FakeResponse(404, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="404"):
+            await client.async_update()
+
+    async def test_http_500(self) -> None:
+        session = FakeSession(response=FakeResponse(500, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="500"):
+            await client.async_update()
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_update()
+
+    async def test_timeout(self) -> None:
+        session = FakeSession(exception=TimeoutError())
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_update()
+
+    async def test_invalid_json(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "{not valid json"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Invalid JSON"):
+            await client.async_update()
+
+    async def test_payload_not_dict(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "[1, 2, 3]"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_update()
+
+    async def test_parse_failure(self) -> None:
+        session = FakeSession(response=FakeResponse(200, _body({"not-the-right-shape": True})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="HourlyAirQualityIndex"):
+            await client.async_update()
+
+
+class TestAsyncTestConnection:
+    async def test_success(self, payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(payload)))
+        client = LondonAirClient(session=session)
+        await client.async_test_connection()  # should not raise
+
+    async def test_http_404(self) -> None:
+        session = FakeSession(response=FakeResponse(404, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_test_connection()
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_test_connection()
+
+
+class TestAsyncClose:
+    async def test_close_owned_session(self) -> None:
+        client = LondonAirClient()
+        session = client._client_session  # triggers creation of a real session
+        assert isinstance(session, aiohttp.ClientSession)
+        assert not session.closed
+        await client.async_close()
+        assert session.closed
+        assert client._session is None
+
+    async def test_close_injected_session_noop(self) -> None:
+        async with aiohttp.ClientSession() as injected:
+            client = LondonAirClient(session=injected)
+            await client.async_close()  # must not close the injected session
+            assert not injected.closed
+
+    async def test_close_idempotent(self) -> None:
+        client = LondonAirClient()
+        session = client._client_session
+        await client.async_close()
+        await client.async_close()  # second call is a no-op, must not raise
+        assert session.closed
+
+
+class TestContextManager:
+    async def test_async_with(self) -> None:
+        async with LondonAirClient() as client:
+            session = client._client_session
+            assert not session.closed
+        assert session.closed  # closed on context exit
+
+
+class TestConfiguration:
+    async def test_user_agent(self, payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(payload)))
+        client = LondonAirClient(session=session)
+        await client.async_update()
+        headers = session.requests[0][1]["headers"]
+        assert headers["User-Agent"].startswith("pylondonair/")
+
+    async def test_default_timeout(self, payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(payload)))
+        client = LondonAirClient(session=session)
+        await client.async_update()
+        timeout = session.requests[0][1]["timeout"]
+        assert timeout.total == DEFAULT_TIMEOUT
+
+    async def test_custom_timeout(self, payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(payload)))
+        client = LondonAirClient(session=session, timeout=5.0)
+        await client.async_update()
+        timeout = session.requests[0][1]["timeout"]
+        assert timeout.total == 5.0
+
+    async def test_base_url_override(self, payload: dict[str, Any]) -> None:
+        custom_base = "http://localhost:8080/AirQuality"
+        custom_url = f"{custom_base}/Hourly/MonitoringIndex/GroupName=London/Json"
+        session = FakeSession(response=FakeResponse(200, _body(payload)))
+        client = LondonAirClient(session=session, base_url=custom_base)
+        data = await client.async_update()
+        assert session.requests[0][0] == custom_url
+        assert data.group_name == "London"
+
+    async def test_group_name_override(self, payload: dict[str, Any]) -> None:
+        custom_url = f"{BASE_URL}/Hourly/MonitoringIndex/GroupName=Bristol/Json"
+        session = FakeSession(response=FakeResponse(200, _body(payload)))
+        client = LondonAirClient(session=session, group_name="Bristol")
+        await client.async_update()
+        assert session.requests[0][0] == custom_url
