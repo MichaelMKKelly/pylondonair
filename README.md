@@ -37,8 +37,8 @@ async def main() -> None:
     async with LondonAirClient() as client:
         data = await client.async_update()
 
-    print(data.group_name)          # "London"
-    print(data.time_to_live)        # minutes until the feed is expected to refresh
+    print(data.group_name)  # "London"
+    print(data.time_to_live)  # minutes until the feed is expected to refresh
     for authority in data.authorities.values():
         print(authority.name, authority.status)
         for site in authority.sites:
@@ -141,6 +141,18 @@ except LondonAirConnectionError:
 except LondonAirUpdateError:
     ...  # unexpected payload shape; inspect and report
 ```
+
+### Logging
+
+On the error path the client **raises** and does **not** log; you are
+responsible for logging. This keeps the library free of presentation
+concerns and avoids double-logging when a consumer (such as the Home
+Assistant integration) logs the exception itself.
+
+The one exception is a non-fatal data-quality notice: if a payload is
+missing a numeric `@TimeToLive`, the parser logs a single `WARNING` and
+defaults to `60` (see the `@TimeToLive` section above). This is emitted on a
+successful parse, not on the error path.
 
 ## Attribution
 

@@ -9,6 +9,7 @@ modern ``aiohttp`` (>= 3.13) because it constructs ``ClientResponse`` directly.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import aiohttp
@@ -75,6 +76,11 @@ class FakeSession:
 
 def _body(payload: dict[str, Any]) -> str:
     return json.dumps(payload)
+
+
+def _client_log_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """Return log records emitted by the ``pylondonair.client`` logger."""
+    return [record for record in caplog.records if record.name == "pylondonair.client"]
 
 
 class TestAsyncUpdate:
@@ -147,6 +153,36 @@ class TestAsyncTestConnection:
         client = LondonAirClient(session=session)
         with pytest.raises(LondonAirConnectionError):
             await client.async_test_connection()
+
+
+class TestErrorPathLogging:
+    """The client must not log on the error path (contract: raise, don't log)."""
+
+    async def test_http_error_no_client_logging(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.DEBUG):
+            session = FakeSession(response=FakeResponse(404, ""))
+            client = LondonAirClient(session=session)
+            with pytest.raises(LondonAirConnectionError):
+                await client.async_update()
+        assert _client_log_records(caplog) == []
+
+    async def test_connector_error_no_client_logging(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.DEBUG):
+            session = FakeSession(exception=aiohttp.ClientError("boom"))
+            client = LondonAirClient(session=session)
+            with pytest.raises(LondonAirConnectionError):
+                await client.async_update()
+        assert _client_log_records(caplog) == []
+
+    async def test_update_error_no_client_logging(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.DEBUG):
+            session = FakeSession(response=FakeResponse(200, "{not valid json"))
+            client = LondonAirClient(session=session)
+            with pytest.raises(LondonAirUpdateError):
+                await client.async_update()
+        assert _client_log_records(caplog) == []
 
 
 class TestAsyncClose:

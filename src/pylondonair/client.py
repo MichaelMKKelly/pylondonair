@@ -10,7 +10,6 @@ shared session; standalone users may let the client manage one).
 from __future__ import annotations
 
 import json
-import logging
 from types import TracebackType
 
 import aiohttp
@@ -19,8 +18,6 @@ from .const import BASE_URL, DEFAULT_GROUP_NAME, DEFAULT_TIMEOUT, __version__
 from .errors import LondonAirConnectionError, LondonAirUpdateError
 from .models import LondonAirData
 from .parser import parse_london_air_data
-
-_LOGGER = logging.getLogger(__name__)
 
 #: User-Agent identifying this client to the API operator.
 USER_AGENT = f"pylondonair/{__version__}"
@@ -90,17 +87,11 @@ class LondonAirClient:
                 headers={"User-Agent": USER_AGENT},
             ) as response:
                 if response.status != 200:
-                    _LOGGER.warning(
-                        "London Air API returned HTTP %s for %s",
-                        response.status,
-                        self._url(),
-                    )
                     raise LondonAirConnectionError(
                         f"London Air API returned HTTP {response.status}"
                     )
                 text = await response.text()
         except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.warning("Request to London Air API failed: %s", err)
             raise LondonAirConnectionError(f"Request to London Air API failed: {err}") from err
 
         try:
@@ -128,17 +119,13 @@ class LondonAirClient:
                 headers={"User-Agent": USER_AGENT},
             ) as response:
                 if response.status != 200:
-                    _LOGGER.warning(
-                        "London Air API returned HTTP %s for %s",
-                        response.status,
-                        self._url(),
-                    )
                     raise LondonAirConnectionError(
                         f"London Air API returned HTTP {response.status}"
                     )
         except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.warning("Connection test to London Air API failed: %s", err)
-            raise LondonAirConnectionError(f"Request to London Air API failed: {err}") from err
+            raise LondonAirConnectionError(
+                f"Connection test to London Air API failed: {err}"
+            ) from err
 
     async def async_close(self) -> None:
         """Close the session if the client created it.

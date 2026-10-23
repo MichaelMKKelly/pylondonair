@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-10-23
+
+### Changed
+
+- The client no longer logs a warning before raising
+  `LondonAirConnectionError`; it now only raises. Consumers are the single
+  source of error log output. Exception types are unchanged.
+- `async_test_connection()` now raises with the message
+  "Connection test to London Air API failed: …" (was "Request to …").
+
 ## [0.1.0] - 2026-10-20
 
 ### Added
