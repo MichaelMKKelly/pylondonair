@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pylondonair"
-version = "0.1.1"
+version = "0.2.0"
 description = "Async Python client for the London Air (Imperial College London) air-quality API"
 readme = "README.md"
 license = { text = "MIT" }
