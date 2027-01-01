@@ -5,8 +5,9 @@ air-quality monitoring index, published by
 [Imperial College London](https://www.imperial.ac.uk/).
 
 `pylondonair` fetches the hourly and daily monitoring index feeds for the
-Greater London monitoring network and parses them into clean, typed, immutable
-data models. It is the data layer behind the
+Greater London monitoring network, plus the reference information feeds
+(species, monitoring sites, and per-band health advice), and parses them into
+clean, typed, immutable data models. It is the data layer behind the
 [Home Assistant London Air integration](https://www.home-assistant.io/integrations/london_air/),
 but it is a standalone library with no Home Assistant dependency and can be
 used from any async Python project.
@@ -99,6 +100,81 @@ print(latest.monitoring_index_date)  # aware datetime (Europe/London)
 > the live daily endpoint; construct the client with a longer `timeout`
 > (e.g. `LondonAirClient(timeout=60.0)`).
 
+### Information feeds
+
+In addition to the monitoring index feeds, the API publishes reference
+information feeds: the set of commonly monitored species, the set of
+monitoring sites, and the per-band health advice. These are reference data:
+they carry no `@TimeToLive` and change rarely, so consider caching the
+results for as long as is appropriate for your application.
+
+#### Species list
+
+`async_get_species_list()` returns the commonly monitored species:
+
+```python
+from pylondonair import LondonAirClient
+
+async with LondonAirClient() as client:
+    species = await client.async_get_species_list()
+
+for s in species:
+    print(s.code, s.name)  # e.g. "NO2 Nitrogen Dioxide"
+```
+
+Each `SpeciesInfo` carries `code`, `name`, `description`, `health_effect`,
+and `link` (a URL to the species guide page).
+
+#### Monitoring sites
+
+`async_get_monitoring_sites()` returns the monitoring sites for the
+configured group:
+
+```python
+async with LondonAirClient() as client:
+    sites = await client.async_get_monitoring_sites()
+
+for site in sites:
+    print(site.site_code, site.site_name, site.site_type)
+```
+
+Each `MonitoringSite` carries the site's code, full name, local authority,
+type, open/close dates (aware `Europe/London` datetimes; `date_closed` is
+`None` for an open site), coordinates, display offsets, data owner/manager,
+and a link to the site's public page. Coordinates are `str | None`: the API
+sends an empty value for a small number of sites, which is normalised to
+`None`.
+
+#### Health advice
+
+`async_get_health_advice(index)` returns the health advice for the band
+containing the given air-quality index (1-10):
+
+```python
+async with LondonAirClient() as client:
+    advice = await client.async_get_health_advice(5)
+
+print(advice.band)  # e.g. "Moderate"
+for item in advice.advice:
+    print(item.population, ":", item.advice)
+```
+
+Each `HealthAdvice` carries the `band`, the inclusive `lower_index` /
+`upper_index` range, and a tuple of `HealthAdviceItem` (`population`,
+`advice`).
+
+> **Note:** the API's "all bands" health-advice endpoint
+> (`/Information/IndexHealthAdvice/Json`) is currently broken server-side
+> (it returns HTTP 400). Use the per-index endpoint instead. An index outside
+> the 1-10 range also yields HTTP 400, which surfaces as
+> `LondonAirConnectionError`.
+
+> **Note:** the band strings in the health-advice feed use a different
+> capitalisation from the bulletin feeds: the health-advice feed sends
+> `"Very High"` (capital H) where the bulletin feeds send `"Very high"`.
+> `pylondonair` preserves each feed's exact strings; compare
+> case-insensitively if you need to match across feeds.
+
 ## Data model
 
 `async_update()` returns a `LondonAirData`; `async_get_daily()` returns a
@@ -111,10 +187,15 @@ print(latest.monitoring_index_date)  # aware datetime (Europe/London)
 | `Authority` | A local authority: `name`, `code`, centre coordinates, `sites`, `status`. |
 | `Site` | A monitoring site: `site_code`, `site_name`, `site_type`, coordinates, `updated` (aware `datetime`), `pollutants`, `status`, `number_of_pollutants`. |
 | `Pollutant` | A single species reading: `code`, `description`, `quality` (band), `index`, `summary` (e.g. `"PM10 is Low"`), `index_source`. |
+| `SpeciesInfo` | A commonly monitored species (reference data): `code`, `name`, `description`, `health_effect`, `link`. |
+| `MonitoringSite` | A monitoring site (reference data): `site_code`, `site_name`, `local_authority_code`, `local_authority_name`, `site_type`, `date_opened` / `date_closed` (aware `datetime`; `None` when open), `latitude` / `longitude` / `latitude_wgs84` / `longitude_wgs84` (`str | None`), `display_offset_x`, `display_offset_y`, `data_owner`, `data_manager`, `site_link`. |
+| `HealthAdvice` | Health advice for a band: `band`, `lower_index`, `upper_index`, `advice` (tuple of `HealthAdviceItem`). |
+| `HealthAdviceItem` | Advice for a population: `population`, `advice`. |
 
-All models are frozen dataclasses (immutable). `Pollutant`, `Site`, and
-`Authority` are also hashable; `LondonAirData` and `DailyData` are not,
-because their `authorities` mapping is not hashable.
+All models are frozen dataclasses (immutable). `Pollutant`, `Site`,
+`Authority`, `SpeciesInfo`, `MonitoringSite`, `HealthAdvice`, and
+`HealthAdviceItem` are also hashable; `LondonAirData` and `DailyData` are
+not, because their `authorities` mapping is not hashable.
 
 ### Status aggregation
 

@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2027-01-01
+
+### Added
+
+- Information (reference) feeds:
+  - `SpeciesInfo` model (frozen dataclass): `code`, `name`, `description`,
+    `health_effect`, `link`.
+  - `MonitoringSite` model (frozen dataclass): `site_code`, `site_name`,
+    `local_authority_code`, `local_authority_name`, `site_type`,
+    `date_opened` (aware `Europe/London` `datetime`), `date_closed` (aware
+    `datetime`, `None` for an open site), `latitude` / `longitude` /
+    `latitude_wgs84` / `longitude_wgs84` (`str | None`; empty API values are
+    normalised to `None`), `display_offset_x`, `display_offset_y`,
+    `data_owner`, `data_manager`, `site_link`.
+  - `HealthAdvice` model (frozen dataclass): `band`, `lower_index`,
+    `upper_index`, `advice` (tuple of `HealthAdviceItem`).
+  - `HealthAdviceItem` model (frozen dataclass): `population`, `advice`.
+  - `LondonAirClient.async_get_species_list()`: fetches and parses the
+    commonly monitored species.
+  - `LondonAirClient.async_get_monitoring_sites()`: fetches and parses the
+    monitoring sites for the configured group.
+  - `LondonAirClient.async_get_health_advice(index)`: fetches and parses the
+    health advice for the band containing the given air-quality index
+    (1-10).
+  - All four models are exported from the package root.
+
+### Notes
+
+- The information feeds are reference data: they carry no `@TimeToLive` and
+  change rarely. Consider caching the results.
+- The API's "all bands" health-advice endpoint
+  (`/Information/IndexHealthAdvice/Json`) is broken server-side (HTTP 400);
+  only the per-index endpoint is supported. An index outside the 1-10 range
+  also yields HTTP 400, surfaced as `LondonAirConnectionError`.
+- The health-advice feed's band strings use a different capitalisation from
+  the bulletin feeds (`"Very High"` vs `"Very high"`); each feed's exact
+  strings are preserved.
+- This release is additive and non-breaking; the hourly and daily feed APIs
+  are unchanged.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added

@@ -19,13 +19,17 @@ class TestExports:
             "NO_SPECIES_DATA",
             "Authority",
             "DailyData",
+            "HealthAdvice",
+            "HealthAdviceItem",
             "LondonAirClient",
             "LondonAirConnectionError",
             "LondonAirData",
             "LondonAirError",
             "LondonAirUpdateError",
+            "MonitoringSite",
             "Pollutant",
             "Site",
+            "SpeciesInfo",
             "__version__",
         }
         assert expected.issubset(set(pylondonair.__all__))

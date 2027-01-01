@@ -24,8 +24,14 @@ from .const import (
     __version__,
 )
 from .errors import LondonAirConnectionError, LondonAirUpdateError
-from .models import DailyData, LondonAirData
-from .parser import parse_daily_data, parse_london_air_data
+from .models import DailyData, HealthAdvice, LondonAirData, MonitoringSite, SpeciesInfo
+from .parser import (
+    parse_daily_data,
+    parse_health_advice,
+    parse_london_air_data,
+    parse_monitoring_sites,
+    parse_species_list,
+)
 
 #: User-Agent identifying this client to the API operator.
 USER_AGENT = f"pylondonair/{__version__}"
@@ -95,20 +101,34 @@ class LondonAirClient:
             f"GroupName={self._group_name}/Date={quote(date_str)}/Json"
         )
 
-    async def async_update(self) -> LondonAirData:
-        """Fetch and parse the hourly monitoring index.
+    def _species_url(self) -> str:
+        """Return the species-list URL."""
+        return f"{self._base_url}/Information/Species/Json"
+
+    def _monitoring_sites_url(self) -> str:
+        """Return the monitoring-sites URL for the configured group."""
+        return f"{self._base_url}/Information/MonitoringSites/GroupName={self._group_name}/Json"
+
+    def _health_advice_url(self, index: int) -> str:
+        """Return the index-health-advice URL for the given air-quality index."""
+        return f"{self._base_url}/Information/IndexHealthAdvice/AirQualityIndex={index}/Json"
+
+    async def _fetch_json(self, url: str) -> dict[str, object]:
+        """Fetch a URL and decode its JSON body into a dict.
+
+        Args:
+            url: The absolute URL to GET.
 
         Returns:
-            The parsed :class:`~pylondonair.models.LondonAirData`.
+            The decoded JSON object (a dict).
 
         Raises:
             LondonAirConnectionError: On network, timeout, or non-2xx errors.
-            LondonAirUpdateError: On a malformed or structurally invalid
-                payload.
+            LondonAirUpdateError: On a malformed or non-object JSON payload.
         """
         try:
             async with self._client_session.get(
-                self._url(),
+                url,
                 timeout=aiohttp.ClientTimeout(total=self._timeout),
                 headers={"User-Agent": USER_AGENT},
             ) as response:
@@ -126,6 +146,20 @@ class LondonAirClient:
             raise LondonAirUpdateError(f"Invalid JSON from London Air API: {err}") from err
         if not isinstance(payload, dict):
             raise LondonAirUpdateError("London Air API payload is not a JSON object")
+        return payload
+
+    async def async_update(self) -> LondonAirData:
+        """Fetch and parse the hourly monitoring index.
+
+        Returns:
+            The parsed :class:`~pylondonair.models.LondonAirData`.
+
+        Raises:
+            LondonAirConnectionError: On network, timeout, or non-2xx errors.
+            LondonAirUpdateError: On a malformed or structurally invalid
+                payload.
+        """
+        payload = await self._fetch_json(self._url())
         return parse_london_air_data(payload)
 
     async def async_get_daily(self, date: datetime | None = None) -> DailyData:
@@ -150,27 +184,62 @@ class LondonAirClient:
             seconds to respond; consider constructing the client with a
             longer ``timeout`` (e.g. ``LondonAirClient(timeout=60.0)``).
         """
-        try:
-            async with self._client_session.get(
-                self._daily_url(date),
-                timeout=aiohttp.ClientTimeout(total=self._timeout),
-                headers={"User-Agent": USER_AGENT},
-            ) as response:
-                if response.status != 200:
-                    raise LondonAirConnectionError(
-                        f"London Air API returned HTTP {response.status}"
-                    )
-                text = await response.text()
-        except (aiohttp.ClientError, TimeoutError) as err:
-            raise LondonAirConnectionError(f"Request to London Air API failed: {err}") from err
-
-        try:
-            payload = json.loads(text)
-        except json.JSONDecodeError as err:
-            raise LondonAirUpdateError(f"Invalid JSON from London Air API: {err}") from err
-        if not isinstance(payload, dict):
-            raise LondonAirUpdateError("London Air API payload is not a JSON object")
+        payload = await self._fetch_json(self._daily_url(date))
         return parse_daily_data(payload)
+
+    async def async_get_species_list(self) -> list[SpeciesInfo]:
+        """Fetch and parse the list of commonly monitored species.
+
+        This is reference data (the set of species the API tracks); it does
+        not carry a ``@TimeToLive`` and changes rarely.
+
+        Returns:
+            The list of :class:`~pylondonair.models.SpeciesInfo`.
+
+        Raises:
+            LondonAirConnectionError: On network, timeout, or non-2xx errors.
+            LondonAirUpdateError: On a malformed or structurally invalid
+                payload.
+        """
+        payload = await self._fetch_json(self._species_url())
+        return parse_species_list(payload)
+
+    async def async_get_monitoring_sites(self) -> list[MonitoringSite]:
+        """Fetch and parse the monitoring sites for the configured group.
+
+        This is reference data (the set of monitoring sites); it does not
+        carry a ``@TimeToLive`` and changes rarely.
+
+        Returns:
+            The list of :class:`~pylondonair.models.MonitoringSite`.
+
+        Raises:
+            LondonAirConnectionError: On network, timeout, or non-2xx errors.
+            LondonAirUpdateError: On a malformed or structurally invalid
+                payload.
+        """
+        payload = await self._fetch_json(self._monitoring_sites_url())
+        return parse_monitoring_sites(payload)
+
+    async def async_get_health_advice(self, index: int) -> HealthAdvice:
+        """Fetch and parse the health advice for an air-quality index.
+
+        Args:
+            index: The air-quality index (1-10). The API returns the band and
+                health advice for the range containing the index.
+
+        Returns:
+            The parsed :class:`~pylondonair.models.HealthAdvice`.
+
+        Raises:
+            LondonAirConnectionError: On network, timeout, or non-2xx errors
+                (including an out-of-range index, which the API answers with
+                HTTP 400).
+            LondonAirUpdateError: On a malformed or structurally invalid
+                payload.
+        """
+        payload = await self._fetch_json(self._health_advice_url(index))
+        return parse_health_advice(payload)
 
     async def async_test_connection(self) -> None:
         """Perform a lightweight connection check (GET + status only).

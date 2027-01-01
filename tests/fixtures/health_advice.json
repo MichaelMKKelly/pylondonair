@@ -1,0 +1,19 @@
+{
+  "AirQualityIndexHealthAdvice": {
+    "AirQualityBanding": {
+      "@AirQualityBand": "Low",
+      "@LowerAirQualityIndex": "1",
+      "@UpperAirQualityIndex": "3",
+      "HealthAdvice": [
+        {
+          "@Population": "At-risk individuals",
+          "@Advice": "Enjoy your usual outdoor activities."
+        },
+        {
+          "@Population": "General population",
+          "@Advice": "Enjoy your usual outdoor activities."
+        }
+      ]
+    }
+  }
+}

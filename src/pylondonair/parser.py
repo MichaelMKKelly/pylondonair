@@ -35,7 +35,17 @@ from .const import (
     NO_SPECIES_DATA,
 )
 from .errors import LondonAirUpdateError
-from .models import Authority, DailyData, LondonAirData, Pollutant, Site
+from .models import (
+    Authority,
+    DailyData,
+    HealthAdvice,
+    HealthAdviceItem,
+    LondonAirData,
+    MonitoringSite,
+    Pollutant,
+    Site,
+    SpeciesInfo,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,6 +136,163 @@ def parse_daily_data(payload: Mapping[str, object]) -> DailyData:
         time_to_live=time_to_live,
         monitoring_index_date=monitoring_index_date,
         authorities=authorities,
+    )
+
+
+def parse_species_list(payload: Mapping[str, object]) -> list[SpeciesInfo]:
+    """Parse a raw species-list payload into a list of :class:`SpeciesInfo`.
+
+    Args:
+        payload: The decoded JSON payload (a JSON object).
+
+    Returns:
+        The list of commonly monitored species.
+
+    Raises:
+        LondonAirUpdateError: If the payload is structurally invalid (missing
+            or non-object ``AirQualitySpecies``, a missing ``Species`` key, or
+            a non-object species entry).
+    """
+    root = payload.get("AirQualitySpecies")
+    if not isinstance(root, Mapping):
+        raise LondonAirUpdateError(
+            "Missing or invalid 'AirQualitySpecies' (expected a JSON object)"
+        )
+
+    species_raw = root.get("Species")
+    if species_raw is None:
+        raise LondonAirUpdateError("Missing 'Species' key")
+
+    species: list[SpeciesInfo] = []
+    for item in _as_list(species_raw):
+        if not isinstance(item, Mapping):
+            raise LondonAirUpdateError(f"Species entry is not a JSON object: {type(item).__name__}")
+        species.append(
+            SpeciesInfo(
+                code=_get_str(item, "@SpeciesCode"),
+                name=_get_str(item, "@SpeciesName"),
+                description=_get_str(item, "@Description"),
+                health_effect=_get_str(item, "@HealthEffect"),
+                link=_get_str(item, "@Link"),
+            )
+        )
+    return species
+
+
+def parse_monitoring_sites(payload: Mapping[str, object]) -> list[MonitoringSite]:
+    """Parse a raw monitoring-sites payload into a list of
+    :class:`MonitoringSite`.
+
+    Args:
+        payload: The decoded JSON payload (a JSON object).
+
+    Returns:
+        The list of monitoring sites.
+
+    Raises:
+        LondonAirUpdateError: If the payload is structurally invalid (missing
+            or non-object ``Sites``, a missing ``Site`` key, a non-object site
+            entry, or an unparseable ``@DateOpened``/``@DateClosed``).
+    """
+    root = payload.get("Sites")
+    if not isinstance(root, Mapping):
+        raise LondonAirUpdateError("Missing or invalid 'Sites' (expected a JSON object)")
+
+    sites_raw = root.get("Site")
+    if sites_raw is None:
+        raise LondonAirUpdateError("Missing 'Site' key")
+
+    sites: list[MonitoringSite] = []
+    for item in _as_list(sites_raw):
+        if not isinstance(item, Mapping):
+            raise LondonAirUpdateError(f"Site entry is not a JSON object: {type(item).__name__}")
+        date_closed_raw = _get_str(item, "@DateClosed")
+        sites.append(
+            MonitoringSite(
+                site_code=_get_str(item, "@SiteCode"),
+                site_name=_get_str(item, "@SiteName"),
+                local_authority_code=_get_str(item, "@LocalAuthorityCode"),
+                local_authority_name=_get_str(item, "@LocalAuthorityName"),
+                site_type=_get_str(item, "@SiteType"),
+                date_opened=_parse_london_datetime(item.get("@DateOpened"), field="@DateOpened"),
+                date_closed=(
+                    _parse_london_datetime(item.get("@DateClosed"), field="@DateClosed")
+                    if date_closed_raw
+                    else None
+                ),
+                latitude=_optional_empty_str(item, "@Latitude"),
+                longitude=_optional_empty_str(item, "@Longitude"),
+                latitude_wgs84=_optional_empty_str(item, "@LatitudeWGS84"),
+                longitude_wgs84=_optional_empty_str(item, "@LongitudeWGS84"),
+                display_offset_x=_get_str(item, "@DisplayOffsetX"),
+                display_offset_y=_get_str(item, "@DisplayOffsetY"),
+                data_owner=_get_str(item, "@DataOwner"),
+                data_manager=_get_str(item, "@DataManager"),
+                site_link=_get_str(item, "@SiteLink"),
+            )
+        )
+    return sites
+
+
+def parse_health_advice(payload: Mapping[str, object]) -> HealthAdvice:
+    """Parse a raw index-health-advice payload into a :class:`HealthAdvice`.
+
+    Args:
+        payload: The decoded JSON payload (a JSON object).
+
+    Returns:
+        The parsed health advice for the band.
+
+    Raises:
+        LondonAirUpdateError: If the payload is structurally invalid (missing
+            or non-object ``AirQualityIndexHealthAdvice``/``AirQualityBanding``,
+            an unparseable ``@LowerAirQualityIndex``/``@UpperAirQualityIndex``,
+            a missing ``HealthAdvice`` key, or a non-object advice entry).
+    """
+    root = payload.get("AirQualityIndexHealthAdvice")
+    if not isinstance(root, Mapping):
+        raise LondonAirUpdateError(
+            "Missing or invalid 'AirQualityIndexHealthAdvice' (expected a JSON object)"
+        )
+
+    banding = root.get("AirQualityBanding")
+    if not isinstance(banding, Mapping):
+        raise LondonAirUpdateError(
+            "Missing or invalid 'AirQualityBanding' (expected a JSON object)"
+        )
+
+    band = _get_str(banding, "@AirQualityBand")
+    lower_raw = banding.get("@LowerAirQualityIndex")
+    upper_raw = banding.get("@UpperAirQualityIndex")
+    lower_index = _to_int(lower_raw)
+    upper_index = _to_int(upper_raw)
+    if lower_index is None:
+        raise LondonAirUpdateError(f"Unparseable '@LowerAirQualityIndex': {lower_raw!r}")
+    if upper_index is None:
+        raise LondonAirUpdateError(f"Unparseable '@UpperAirQualityIndex': {upper_raw!r}")
+
+    advice_raw = banding.get("HealthAdvice")
+    if advice_raw is None:
+        raise LondonAirUpdateError("Missing 'HealthAdvice' key")
+
+    advice: list[HealthAdviceItem] = []
+    for item in _as_list(advice_raw):
+        if not isinstance(item, Mapping):
+            raise LondonAirUpdateError(
+                f"HealthAdvice entry is not a JSON object: {type(item).__name__}"
+            )
+        advice.append(
+            HealthAdviceItem(
+                population=_get_str(item, "@Population"),
+                advice=_get_str(item, "@Advice"),
+            )
+        )
+
+    return HealthAdvice(
+        band=band,
+        lower_index=lower_index,
+        upper_index=upper_index,
+        advice=tuple(advice),
     )
 
 
@@ -344,6 +511,20 @@ def _optional_str(raw: Mapping[str, object], key: str) -> str | None:
         return None
     if isinstance(value, str):
         return value
+    return str(value)
+
+
+def _optional_empty_str(raw: Mapping[str, object], key: str) -> str | None:
+    """Return a string attribute, or ``None`` if absent or empty.
+
+    Unlike :func:`_optional_str`, an empty string is also treated as absent
+    (``None``). Non-string values are converted with ``str()`` (lenient).
+    """
+    value = raw.get(key)
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value or None
     return str(value)
 
 

@@ -11,28 +11,47 @@ import pytest
 
 from pylondonair.const import DEFAULT_TIME_TO_LIVE, NO_SPECIES_DATA
 from pylondonair.errors import LondonAirUpdateError
-from pylondonair.models import DailyData, LondonAirData, Pollutant, Site
+from pylondonair.models import (
+    DailyData,
+    HealthAdvice,
+    HealthAdviceItem,
+    LondonAirData,
+    MonitoringSite,
+    Pollutant,
+    Site,
+    SpeciesInfo,
+)
 from pylondonair.parser import (
     _as_list,
     _authority_status,
     _derive_site_name,
     _get_str,
     _most_common,
+    _optional_empty_str,
     _optional_str,
     _parse_london_datetime,
     _parse_time_to_live,
     _site_status,
     _to_int,
     parse_daily_data,
+    parse_health_advice,
     parse_london_air_data,
+    parse_monitoring_sites,
+    parse_species_list,
 )
 from tests.payloads import (
     load_daily_fixture,
     make_authority,
     make_daily_payload,
+    make_health_advice_entry,
+    make_health_advice_payload,
     make_payload,
     make_site,
+    make_site_entry,
+    make_sites_payload,
     make_species,
+    make_species_entry,
+    make_species_payload,
 )
 
 _LONDON_TZ = ZoneInfo("Europe/London")
@@ -451,3 +470,221 @@ class TestMostCommon:
 
     def test_single(self) -> None:
         assert _most_common(["x"]) == "x"
+
+
+class TestParseSpeciesList:
+    def test_full_payload(self, species_payload: dict[str, Any]) -> None:
+        species = parse_species_list(species_payload)
+        assert len(species) == 6
+        assert all(isinstance(s, SpeciesInfo) for s in species)
+        assert [s.code for s in species] == ["CO", "NO2", "O3", "PM10", "PM25", "SO2"]
+        first = species[0]
+        assert first.code == "CO"
+        assert first.name == "Carbon Monoxide"
+        assert first.description
+        assert first.health_effect
+        assert first.link.startswith("http")
+
+    def test_single_object(self) -> None:
+        # A single species object (not a list) is normalised to a list.
+        species = parse_species_list(make_species_payload(make_species_entry()))
+        assert len(species) == 1
+        assert species[0].code == "NO2"
+        assert species[0].name == "Nitrogen Dioxide"
+
+    def test_empty_list(self) -> None:
+        assert parse_species_list(make_species_payload([])) == []
+
+    def test_missing_root(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'AirQualitySpecies'"):
+            parse_species_list({})
+
+    def test_root_not_dict(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'AirQualitySpecies'"):
+            parse_species_list({"AirQualitySpecies": []})
+
+    def test_missing_species_key(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing 'Species' key"):
+            parse_species_list(make_species_payload(None))
+
+    def test_species_not_object(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Species entry is not a JSON object"):
+            parse_species_list(make_species_payload(["not-a-dict"]))
+
+
+class TestParseMonitoringSites:
+    def test_full_payload(self, sites_payload: dict[str, Any]) -> None:
+        sites = parse_monitoring_sites(sites_payload)
+        assert len(sites) == 10
+        assert all(isinstance(s, MonitoringSite) for s in sites)
+        assert [s.site_code for s in sites] == [
+            "BG1",
+            "BG3",
+            "BN2",
+            "BX4",
+            "BX7",
+            "WA3",
+            "ME5",
+            "BQ1",
+            "BX2",
+            "BT8",
+        ]
+
+        bg1 = sites[0]
+        assert bg1.site_code == "BG1"
+        assert bg1.site_name == "Barking and Dagenham - Rush Green"
+        assert bg1.local_authority_code == "1"
+        assert bg1.local_authority_name == "Barking and Dagenham"
+        assert bg1.site_type == "Suburban"
+        assert bg1.date_opened == datetime(1999, 11, 2, tzinfo=_LONDON_TZ)
+        assert bg1.date_closed is None  # open site
+        assert bg1.latitude == "51.563752"
+        assert bg1.longitude == "0.177891"
+        assert bg1.latitude_wgs84 == "6721627.34498"
+        assert bg1.longitude_wgs84 == "19802.7355367"
+        assert bg1.display_offset_x == "0"
+        assert bg1.display_offset_y == "0"
+        assert bg1.data_owner == "Barking and Dagenham"
+        assert bg1.data_manager == "King's College London"
+        assert bg1.site_link.startswith("http")
+
+        # ME5: empty lat/lon and empty WGS84 -> None.
+        me5 = sites[6]
+        assert me5.site_code == "ME5"
+        assert me5.latitude is None
+        assert me5.longitude is None
+        assert me5.latitude_wgs84 is None
+        assert me5.longitude_wgs84 is None
+
+        # BQ1: empty WGS84 (has lat/lon) -> None.
+        bq1 = sites[7]
+        assert bq1.site_code == "BQ1"
+        assert bq1.latitude is not None
+        assert bq1.latitude_wgs84 is None
+        assert bq1.longitude_wgs84 is None
+
+        # A closed site has a parsed, aware date_closed.
+        bg3 = sites[1]
+        assert bg3.date_closed is not None
+        assert bg3.date_closed.tzinfo is not None
+
+    def test_single_object(self) -> None:
+        sites = parse_monitoring_sites(make_sites_payload(make_site_entry()))
+        assert len(sites) == 1
+        assert sites[0].site_code == "BG1"
+
+    def test_empty_list(self) -> None:
+        assert parse_monitoring_sites(make_sites_payload([])) == []
+
+    def test_missing_root(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'Sites'"):
+            parse_monitoring_sites({})
+
+    def test_root_not_dict(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'Sites'"):
+            parse_monitoring_sites({"Sites": []})
+
+    def test_missing_site_key(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing 'Site' key"):
+            parse_monitoring_sites(make_sites_payload(None))
+
+    def test_site_not_object(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Site entry is not a JSON object"):
+            parse_monitoring_sites(make_sites_payload(["not-a-dict"]))
+
+    def test_unparseable_date_opened(self) -> None:
+        entry = make_site_entry(**{"@DateOpened": "not-a-date"})
+        with pytest.raises(LondonAirUpdateError, match="@DateOpened"):
+            parse_monitoring_sites(make_sites_payload(entry))
+
+    def test_closed_site_date(self) -> None:
+        entry = make_site_entry(**{"@DateClosed": "2020-01-15 00:00:00"})
+        sites = parse_monitoring_sites(make_sites_payload(entry))
+        assert sites[0].date_closed == datetime(2020, 1, 15, tzinfo=_LONDON_TZ)
+
+    def test_non_string_coordinate(self) -> None:
+        entry = make_site_entry(**{"@Latitude": 51.5})
+        sites = parse_monitoring_sites(make_sites_payload(entry))
+        assert sites[0].latitude == "51.5"
+
+
+class TestParseHealthAdvice:
+    def test_full_payload(self, health_advice_payload: dict[str, Any]) -> None:
+        advice = parse_health_advice(health_advice_payload)
+        assert isinstance(advice, HealthAdvice)
+        assert advice.band == "Low"
+        assert advice.lower_index == 1
+        assert advice.upper_index == 3
+        assert len(advice.advice) == 2
+        assert all(isinstance(item, HealthAdviceItem) for item in advice.advice)
+        assert advice.advice[0].population == "At-risk individuals"
+        assert advice.advice[0].advice == "Enjoy your usual outdoor activities."
+        assert advice.advice[1].population == "General population"
+
+    def test_single_object_advice(self) -> None:
+        # A single HealthAdvice item (not a list) is normalised to a tuple.
+        advice = parse_health_advice(make_health_advice_payload(advice=make_health_advice_entry()))
+        assert len(advice.advice) == 1
+        assert advice.advice[0].population == "General population"
+
+    def test_missing_root(self) -> None:
+        with pytest.raises(
+            LondonAirUpdateError, match="Missing or invalid 'AirQualityIndexHealthAdvice'"
+        ):
+            parse_health_advice({})
+
+    def test_root_not_dict(self) -> None:
+        with pytest.raises(
+            LondonAirUpdateError, match="Missing or invalid 'AirQualityIndexHealthAdvice'"
+        ):
+            parse_health_advice({"AirQualityIndexHealthAdvice": []})
+
+    def test_missing_banding(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'AirQualityBanding'"):
+            parse_health_advice({"AirQualityIndexHealthAdvice": {}})
+
+    def test_banding_not_dict(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'AirQualityBanding'"):
+            parse_health_advice({"AirQualityIndexHealthAdvice": {"AirQualityBanding": []}})
+
+    def test_unparseable_lower_index(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="@LowerAirQualityIndex"):
+            parse_health_advice(make_health_advice_payload(lower_index="abc"))
+
+    def test_unparseable_upper_index(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="@UpperAirQualityIndex"):
+            parse_health_advice(make_health_advice_payload(upper_index="abc"))
+
+    def test_missing_health_advice_key(self) -> None:
+        payload = {
+            "AirQualityIndexHealthAdvice": {
+                "AirQualityBanding": {
+                    "@AirQualityBand": "Low",
+                    "@LowerAirQualityIndex": "1",
+                    "@UpperAirQualityIndex": "3",
+                }
+            }
+        }
+        with pytest.raises(LondonAirUpdateError, match="Missing 'HealthAdvice' key"):
+            parse_health_advice(payload)
+
+    def test_advice_not_object(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="HealthAdvice entry is not a JSON object"):
+            parse_health_advice(make_health_advice_payload(advice=["not-a-dict"]))
+
+
+class TestOptionalEmptyStr:
+    def test_string(self) -> None:
+        assert _optional_empty_str({"k": "v"}, "k") == "v"
+
+    def test_missing(self) -> None:
+        assert _optional_empty_str({}, "k") is None
+
+    def test_none_value(self) -> None:
+        assert _optional_empty_str({"k": None}, "k") is None
+
+    def test_empty_string(self) -> None:
+        assert _optional_empty_str({"k": ""}, "k") is None
+
+    def test_non_string(self) -> None:
+        assert _optional_empty_str({"k": 42}, "k") == "42"

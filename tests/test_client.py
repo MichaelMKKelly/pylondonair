@@ -20,11 +20,14 @@ import pytest
 from pylondonair import LondonAirClient
 from pylondonair.const import BASE_URL, DEFAULT_TIMEOUT
 from pylondonair.errors import LondonAirConnectionError, LondonAirUpdateError
-from pylondonair.models import DailyData
+from pylondonair.models import DailyData, HealthAdvice, MonitoringSite, SpeciesInfo
 
 URL = f"{BASE_URL}/Hourly/MonitoringIndex/GroupName=London/Json"
 DAILY_URL = f"{BASE_URL}/Daily/MonitoringIndex/Latest/GroupName=London/Json"
 DAILY_DATED_URL = f"{BASE_URL}/Daily/MonitoringIndex/GroupName=London/Date=01%20Jan%202012/Json"
+SPECIES_URL = f"{BASE_URL}/Information/Species/Json"
+SITES_URL = f"{BASE_URL}/Information/MonitoringSites/GroupName=London/Json"
+HEALTH_ADVICE_URL = f"{BASE_URL}/Information/IndexHealthAdvice/AirQualityIndex=5/Json"
 _LONDON_TZ = ZoneInfo("Europe/London")
 
 
@@ -224,6 +227,155 @@ class TestAsyncGetDaily:
         client = LondonAirClient(session=session, group_name="Bristol")
         await client.async_get_daily()
         assert session.requests[0][0] == custom_url
+
+
+class TestAsyncGetSpeciesList:
+    async def test_success(self, species_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(species_payload)))
+        client = LondonAirClient(session=session)
+        species = await client.async_get_species_list()
+        assert len(species) == 6
+        assert all(isinstance(s, SpeciesInfo) for s in species)
+        assert [s.code for s in species] == ["CO", "NO2", "O3", "PM10", "PM25", "SO2"]
+        assert session.requests[0][0] == SPECIES_URL
+
+    async def test_http_404(self) -> None:
+        session = FakeSession(response=FakeResponse(404, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="404"):
+            await client.async_get_species_list()
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_species_list()
+
+    async def test_timeout(self) -> None:
+        session = FakeSession(exception=TimeoutError())
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_species_list()
+
+    async def test_invalid_json(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "{not valid json"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Invalid JSON"):
+            await client.async_get_species_list()
+
+    async def test_payload_not_dict(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "[1, 2, 3]"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_get_species_list()
+
+    async def test_parse_failure(self) -> None:
+        session = FakeSession(response=FakeResponse(200, _body({"not-the-right-shape": True})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="AirQualitySpecies"):
+            await client.async_get_species_list()
+
+
+class TestAsyncGetMonitoringSites:
+    async def test_success(self, sites_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(sites_payload)))
+        client = LondonAirClient(session=session)
+        sites = await client.async_get_monitoring_sites()
+        assert len(sites) == 10
+        assert all(isinstance(s, MonitoringSite) for s in sites)
+        assert sites[0].site_code == "BG1"
+        assert session.requests[0][0] == SITES_URL
+
+    async def test_http_404(self) -> None:
+        session = FakeSession(response=FakeResponse(404, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="404"):
+            await client.async_get_monitoring_sites()
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_monitoring_sites()
+
+    async def test_timeout(self) -> None:
+        session = FakeSession(exception=TimeoutError())
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_monitoring_sites()
+
+    async def test_invalid_json(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "{not valid json"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Invalid JSON"):
+            await client.async_get_monitoring_sites()
+
+    async def test_payload_not_dict(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "[1, 2, 3]"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_get_monitoring_sites()
+
+    async def test_parse_failure(self) -> None:
+        session = FakeSession(response=FakeResponse(200, _body({"not-the-right-shape": True})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Sites"):
+            await client.async_get_monitoring_sites()
+
+    async def test_group_name_override(self, sites_payload: dict[str, Any]) -> None:
+        custom_url = f"{BASE_URL}/Information/MonitoringSites/GroupName=Bristol/Json"
+        session = FakeSession(response=FakeResponse(200, _body(sites_payload)))
+        client = LondonAirClient(session=session, group_name="Bristol")
+        await client.async_get_monitoring_sites()
+        assert session.requests[0][0] == custom_url
+
+
+class TestAsyncGetHealthAdvice:
+    async def test_success(self, health_advice_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(health_advice_payload)))
+        client = LondonAirClient(session=session)
+        advice = await client.async_get_health_advice(5)
+        assert isinstance(advice, HealthAdvice)
+        assert advice.band == "Low"
+        assert advice.lower_index == 1
+        assert advice.upper_index == 3
+        assert session.requests[0][0] == HEALTH_ADVICE_URL
+
+    async def test_http_404(self) -> None:
+        session = FakeSession(response=FakeResponse(404, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="404"):
+            await client.async_get_health_advice(5)
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_health_advice(5)
+
+    async def test_timeout(self) -> None:
+        session = FakeSession(exception=TimeoutError())
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_health_advice(5)
+
+    async def test_invalid_json(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "{not valid json"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Invalid JSON"):
+            await client.async_get_health_advice(5)
+
+    async def test_payload_not_dict(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "[1, 2, 3]"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_get_health_advice(5)
+
+    async def test_parse_failure(self) -> None:
+        session = FakeSession(response=FakeResponse(200, _body({"not-the-right-shape": True})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="AirQualityIndexHealthAdvice"):
+            await client.async_get_health_advice(5)
 
 
 class TestAsyncTestConnection:

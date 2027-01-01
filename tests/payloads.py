@@ -118,3 +118,124 @@ def load_daily_fixture() -> dict[str, Any]:
     """Load the realistic daily-payload fixture (deep-copied per call)."""
     raw = json.loads((FIXTURES_DIR / "daily_air.json").read_text(encoding="utf-8"))
     return copy.deepcopy(raw)
+
+
+def make_species_entry(**overrides: Any) -> dict[str, Any]:
+    """Build a single species-list ``Species`` entry.
+
+    Defaults to a realistic entry (NO2); pass overrides to exercise edge
+    cases.
+    """
+    entry: dict[str, Any] = {
+        "@SpeciesCode": "NO2",
+        "@SpeciesName": "Nitrogen Dioxide",
+        "@Description": "Nitrogen Dioxide is a toxic gas.",
+        "@HealthEffect": "Can aggravate respiratory conditions.",
+        "@Link": "http://www.londonair.org.uk/LondonAir/guide/WhatIsNO2.aspx",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def make_species_payload(species: Any = None) -> dict[str, Any]:
+    """Build a species-list payload with the given ``Species`` value.
+
+    If ``species`` is ``None`` the ``Species`` key maps to ``None`` (the
+    missing-key error path).
+    """
+    return {"AirQualitySpecies": {"Species": species}}
+
+
+def make_site_entry(**overrides: Any) -> dict[str, Any]:
+    """Build a single monitoring-sites ``Site`` entry.
+
+    Defaults to a realistic open site (BG1); pass overrides to exercise edge
+    cases (empty coordinates, a closed date, etc.).
+    """
+    entry: dict[str, Any] = {
+        "@LocalAuthorityCode": "1",
+        "@LocalAuthorityName": "Barking and Dagenham",
+        "@SiteCode": "BG1",
+        "@SiteName": "Barking and Dagenham - Rush Green",
+        "@SiteType": "Suburban",
+        "@DateClosed": "",
+        "@DateOpened": "1999-11-02 00:00:00",
+        "@Latitude": "51.563752",
+        "@Longitude": "0.177891",
+        "@LatitudeWGS84": "6721627.34498",
+        "@LongitudeWGS84": "19802.7355367",
+        "@DisplayOffsetX": "0",
+        "@DisplayOffsetY": "0",
+        "@DataOwner": "Barking and Dagenham",
+        "@DataManager": "King's College London",
+        "@SiteLink": "http://www.londonair.org.uk/london/asp/publicdetails.asp?site=BG1",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def make_sites_payload(sites: Any = None) -> dict[str, Any]:
+    """Build a monitoring-sites payload with the given ``Site`` value.
+
+    If ``sites`` is ``None`` the ``Site`` key maps to ``None`` (the
+    missing-key error path).
+    """
+    return {"Sites": {"Site": sites}}
+
+
+def make_health_advice_entry(**overrides: Any) -> dict[str, Any]:
+    """Build a single ``HealthAdvice`` item."""
+    entry: dict[str, Any] = {
+        "@Population": "General population",
+        "@Advice": "Enjoy your usual outdoor activities.",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def make_health_advice_payload(
+    band: str = "Low",
+    lower_index: str = "1",
+    upper_index: str = "3",
+    advice: Any = None,
+) -> dict[str, Any]:
+    """Build an index-health-advice payload.
+
+    If ``advice`` is ``None`` a default two-item list is used.
+    """
+    if advice is None:
+        advice = [
+            {
+                "@Population": "At-risk individuals",
+                "@Advice": "Enjoy your usual outdoor activities.",
+            },
+            {
+                "@Population": "General population",
+                "@Advice": "Enjoy your usual outdoor activities.",
+            },
+        ]
+    banding: dict[str, Any] = {
+        "@AirQualityBand": band,
+        "@LowerAirQualityIndex": lower_index,
+        "@UpperAirQualityIndex": upper_index,
+        "HealthAdvice": advice,
+    }
+    return {"AirQualityIndexHealthAdvice": {"AirQualityBanding": banding}}
+
+
+def load_species_fixture() -> dict[str, Any]:
+    """Load the realistic species-list fixture (deep-copied per call)."""
+    raw = json.loads((FIXTURES_DIR / "species.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)
+
+
+def load_sites_fixture() -> dict[str, Any]:
+    """Load the realistic monitoring-sites fixture (deep-copied per call)."""
+    raw = json.loads((FIXTURES_DIR / "monitoring_sites.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)
+
+
+def load_health_advice_fixture() -> dict[str, Any]:
+    """Load the realistic health-advice fixture (deep-copied per call)."""
+    raw = json.loads((FIXTURES_DIR / "health_advice.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)

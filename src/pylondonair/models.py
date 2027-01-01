@@ -137,3 +137,103 @@ class DailyData:
     time_to_live: int
     monitoring_index_date: datetime
     authorities: dict[str, Authority]
+
+
+@dataclass(frozen=True)
+class SpeciesInfo:
+    """A commonly monitored pollutant (reference data).
+
+    Attributes:
+        code: ``@SpeciesCode`` (e.g. ``"NO2"``).
+        name: ``@SpeciesName`` (e.g. ``"Nitrogen Dioxide"``).
+        description: ``@Description``.
+        health_effect: ``@HealthEffect``.
+        link: ``@Link`` (URL to the species guide page).
+    """
+
+    code: str
+    name: str
+    description: str
+    health_effect: str
+    link: str
+
+
+@dataclass(frozen=True)
+class MonitoringSite:
+    """A monitoring site (reference data).
+
+    Attributes:
+        site_code: ``@SiteCode``.
+        site_name: ``@SiteName`` (the full name, e.g.
+            ``"Barking and Dagenham - North Street"``).
+        local_authority_code: ``@LocalAuthorityCode``.
+        local_authority_name: ``@LocalAuthorityName``.
+        site_type: ``@SiteType`` (e.g. ``"Kerbside"``).
+        date_opened: ``@DateOpened`` parsed to an aware ``Europe/London``
+            ``datetime``.
+        date_closed: ``@DateClosed`` parsed to an aware ``Europe/London``
+            ``datetime``, or ``None`` for an open site (the API sends an empty
+            string).
+        latitude: ``@Latitude`` (decimal degrees, kept as a string), or
+            ``None`` if the API sends an empty value.
+        longitude: ``@Longitude`` (decimal degrees, kept as a string), or
+            ``None`` if the API sends an empty value.
+        latitude_wgs84: ``@LatitudeWGS84``. **Warning:** despite the name this
+            is a projected coordinate in metres, NOT decimal degrees. Use
+            :attr:`latitude` for decimal degrees. ``None`` if empty.
+        longitude_wgs84: ``@LongitudeWGS84``. **Warning:** projected metres,
+            NOT decimal degrees. Use :attr:`longitude` for decimal degrees.
+            ``None`` if empty.
+        display_offset_x: ``@DisplayOffsetX``.
+        display_offset_y: ``@DisplayOffsetY``.
+        data_owner: ``@DataOwner``.
+        data_manager: ``@DataManager``.
+        site_link: ``@SiteLink``.
+    """
+
+    site_code: str
+    site_name: str
+    local_authority_code: str
+    local_authority_name: str
+    site_type: str
+    date_opened: datetime
+    date_closed: datetime | None
+    latitude: str | None
+    longitude: str | None
+    latitude_wgs84: str | None
+    longitude_wgs84: str | None
+    display_offset_x: str
+    display_offset_y: str
+    data_owner: str
+    data_manager: str
+    site_link: str
+
+
+@dataclass(frozen=True)
+class HealthAdviceItem:
+    """Health advice for a specific population within a band.
+
+    Attributes:
+        population: ``@Population`` (e.g. ``"General population"``).
+        advice: ``@Advice``.
+    """
+
+    population: str
+    advice: str
+
+
+@dataclass(frozen=True)
+class HealthAdvice:
+    """Health advice for an air-quality band.
+
+    Attributes:
+        band: ``@AirQualityBand`` (e.g. ``"Low"``).
+        lower_index: ``@LowerAirQualityIndex`` (inclusive).
+        upper_index: ``@UpperAirQualityIndex`` (inclusive).
+        advice: The band's advice items, one per population.
+    """
+
+    band: str
+    lower_index: int
+    upper_index: int
+    advice: tuple[HealthAdviceItem, ...]
