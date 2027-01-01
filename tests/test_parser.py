@@ -11,7 +11,7 @@ import pytest
 
 from pylondonair.const import DEFAULT_TIME_TO_LIVE, NO_SPECIES_DATA
 from pylondonair.errors import LondonAirUpdateError
-from pylondonair.models import LondonAirData, Pollutant, Site
+from pylondonair.models import DailyData, LondonAirData, Pollutant, Site
 from pylondonair.parser import (
     _as_list,
     _authority_status,
@@ -19,13 +19,21 @@ from pylondonair.parser import (
     _get_str,
     _most_common,
     _optional_str,
-    _parse_bulletin_date,
+    _parse_london_datetime,
     _parse_time_to_live,
     _site_status,
     _to_int,
+    parse_daily_data,
     parse_london_air_data,
 )
-from tests.payloads import make_authority, make_payload, make_site, make_species
+from tests.payloads import (
+    load_daily_fixture,
+    make_authority,
+    make_daily_payload,
+    make_payload,
+    make_site,
+    make_species,
+)
 
 _LONDON_TZ = ZoneInfo("Europe/London")
 
@@ -165,6 +173,96 @@ class TestParseLondonAirData:
         assert auth.centre_longitude_wgs84 is None
 
 
+class TestParseDailyData:
+    def test_full_payload(self) -> None:
+        data = parse_daily_data(load_daily_fixture())
+        assert isinstance(data, DailyData)
+        assert data.group_name == "London"
+        assert data.time_to_live == 57
+        assert data.monitoring_index_date == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+        assert set(data.authorities) == {
+            "Barking and Dagenham",
+            "Kensington and Chelsea",
+            "Bexley",
+        }
+
+        # Authority with no sites.
+        barking = data.authorities["Barking and Dagenham"]
+        assert barking.sites == ()
+        assert barking.status is None
+
+        # Single-object Site with a single-object Species and empty WGS84.
+        kensington = data.authorities["Kensington and Chelsea"]
+        assert len(kensington.sites) == 1
+        gt1 = kensington.sites[0]
+        assert gt1.site_name == "Station Walk"
+        assert gt1.latitude_wgs84 == ""
+        assert gt1.longitude_wgs84 == ""
+        assert gt1.number_of_pollutants == 1
+        assert gt1.status == "Low"
+        assert gt1.pollutants[0].code == "NO2"
+        assert gt1.updated == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+
+        # Array Site: one site with empty WGS84 and a skipped "No data" band,
+        # one site with present WGS84.
+        bexley = data.authorities["Bexley"]
+        assert len(bexley.sites) == 2
+        assert bexley.status == "Low"
+        bq7 = bexley.sites[0]
+        assert bq7.site_name == "Belvedere West"
+        assert bq7.latitude_wgs84 == ""
+        assert bq7.number_of_pollutants == 4  # "No data" O3 skipped
+        assert [p.code for p in bq7.pollutants] == ["NO2", "O3", "PM10", "PM25"]
+        bq9 = bexley.sites[1]
+        assert bq9.site_name == "Slade Green FIDAS"
+        assert bq9.latitude_wgs84 == "6704140.10457"
+        assert bq9.number_of_pollutants == 2
+
+    def test_missing_daily_index(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="DailyAirQualityIndex"):
+            parse_daily_data({})
+
+    def test_daily_index_not_dict(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="DailyAirQualityIndex"):
+            parse_daily_data({"DailyAirQualityIndex": []})
+
+    def test_missing_local_authority(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="LocalAuthority"):
+            parse_daily_data(make_daily_payload(None))
+
+    def test_missing_monitoring_index_date(self) -> None:
+        authority = make_authority("Test", sites=make_site(species=make_species()))
+        with pytest.raises(LondonAirUpdateError, match="MonitoringIndexDate"):
+            parse_daily_data(make_daily_payload(authority, monitoring_index_date=None))
+
+    def test_unparseable_monitoring_index_date(self) -> None:
+        authority = make_authority("Test", sites=make_site(species=make_species()))
+        with pytest.raises(LondonAirUpdateError, match="MonitoringIndexDate"):
+            parse_daily_data(make_daily_payload(authority, monitoring_index_date="not-a-date"))
+
+    def test_day_month_year_monitoring_index_date(self) -> None:
+        authority = make_authority("Test", sites=make_site(species=make_species()))
+        data = parse_daily_data(make_daily_payload(authority, monitoring_index_date="01 Jan 2012"))
+        assert data.monitoring_index_date == datetime(2012, 1, 1, tzinfo=_LONDON_TZ)
+
+    def test_ttl_fallback(self, caplog: pytest.LogCaptureFixture) -> None:
+        authority = make_authority("Test", sites=make_site(species=make_species()))
+        with caplog.at_level(logging.WARNING):
+            data = parse_daily_data(make_daily_payload(authority, time_to_live=None))
+        assert data.time_to_live == DEFAULT_TIME_TO_LIVE
+        assert "TimeToLive" in caplog.text
+
+    def test_single_object_authority(self) -> None:
+        authority = make_authority("Solo", sites=make_site(species=make_species()))
+        data = parse_daily_data(make_daily_payload(authority))
+        assert set(data.authorities) == {"Solo"}
+
+    def test_custom_group_name(self) -> None:
+        authority = make_authority("Test", sites=make_site(species=make_species()))
+        data = parse_daily_data(make_daily_payload(authority, group_name="Bristol"))
+        assert data.group_name == "Bristol"
+
+
 class TestDeriveSiteName:
     def test_with_separator(self) -> None:
         assert _derive_site_name("Merton - Merton Road") == "Merton Road"
@@ -176,27 +274,44 @@ class TestDeriveSiteName:
         assert _derive_site_name("A - B - C") == "C"
 
 
-class TestParseBulletinDate:
-    def test_valid(self) -> None:
-        result = _parse_bulletin_date("2017-08-03 03:00:00")
+class TestParseLondonDatetime:
+    def test_valid_iso(self) -> None:
+        result = _parse_london_datetime("2017-08-03 03:00:00")
         assert result == datetime(2017, 8, 3, 3, 0, 0, tzinfo=_LONDON_TZ)
+        assert result.utcoffset() is not None
+
+    def test_valid_day_month_year(self) -> None:
+        result = _parse_london_datetime("01 Jan 2012")
+        assert result == datetime(2012, 1, 1, tzinfo=_LONDON_TZ)
         assert result.utcoffset() is not None
 
     def test_missing(self) -> None:
         with pytest.raises(LondonAirUpdateError, match="BulletinDate"):
-            _parse_bulletin_date(None)
+            _parse_london_datetime(None)
 
     def test_empty_string(self) -> None:
         with pytest.raises(LondonAirUpdateError, match="BulletinDate"):
-            _parse_bulletin_date("")
+            _parse_london_datetime("")
 
     def test_non_string(self) -> None:
         with pytest.raises(LondonAirUpdateError, match="BulletinDate"):
-            _parse_bulletin_date(12345)
+            _parse_london_datetime(12345)
 
     def test_unparseable(self) -> None:
         with pytest.raises(LondonAirUpdateError, match="Unparseable"):
-            _parse_bulletin_date("not-a-date")
+            _parse_london_datetime("not-a-date")
+
+    def test_day_month_year_invalid_month(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Unparseable"):
+            _parse_london_datetime("01 Foo 2012")
+
+    def test_day_month_year_invalid_date(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Unparseable"):
+            _parse_london_datetime("31 Feb 2012")
+
+    def test_custom_field_name(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="MonitoringIndexDate"):
+            _parse_london_datetime(None, field="@MonitoringIndexDate")
 
 
 class TestParseTimeToLive:

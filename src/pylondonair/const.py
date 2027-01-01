@@ -22,6 +22,28 @@ DEFAULT_TIME_TO_LIVE: int = 60
 #: The ``@AirQualityBand`` value that marks a species as having no data.
 NO_DATA_BAND: str = "No data"
 
+#: Fixed English month abbreviations. The API uses English month names in
+#: dated requests and in the dated ``@MonitoringIndexDate``; a fixed table
+#: avoids locale-dependent ``%b`` formatting/parsing.
+MONTHS: tuple[str, ...] = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
+#: Reverse of :data:`MONTHS`, for parsing ``DD Mon YYYY`` dates
+#: (e.g. ``01 Jan 2012``) into a month number.
+MONTH_ABBR_TO_NUM: dict[str, int] = {name: i + 1 for i, name in enumerate(MONTHS)}
+
 try:
     #: The package version, read from installed metadata.
     __version__: str = version("pylondonair")

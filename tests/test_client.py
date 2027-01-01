@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import aiohttp
 import pytest
@@ -18,8 +20,12 @@ import pytest
 from pylondonair import LondonAirClient
 from pylondonair.const import BASE_URL, DEFAULT_TIMEOUT
 from pylondonair.errors import LondonAirConnectionError, LondonAirUpdateError
+from pylondonair.models import DailyData
 
 URL = f"{BASE_URL}/Hourly/MonitoringIndex/GroupName=London/Json"
+DAILY_URL = f"{BASE_URL}/Daily/MonitoringIndex/Latest/GroupName=London/Json"
+DAILY_DATED_URL = f"{BASE_URL}/Daily/MonitoringIndex/GroupName=London/Date=01%20Jan%202012/Json"
+_LONDON_TZ = ZoneInfo("Europe/London")
 
 
 class FakeResponse:
@@ -134,6 +140,90 @@ class TestAsyncUpdate:
         client = LondonAirClient(session=session)
         with pytest.raises(LondonAirUpdateError, match="HourlyAirQualityIndex"):
             await client.async_update()
+
+
+class TestAsyncGetDaily:
+    async def test_success_latest(self, daily_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(daily_payload)))
+        client = LondonAirClient(session=session)
+        data = await client.async_get_daily()
+        assert isinstance(data, DailyData)
+        assert data.group_name == "London"
+        assert data.time_to_live == 57
+        assert data.monitoring_index_date == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+        assert session.requests[0][0] == DAILY_URL
+
+    async def test_success_dated(self, daily_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(daily_payload)))
+        client = LondonAirClient(session=session)
+        data = await client.async_get_daily(date=datetime(2012, 1, 1))
+        assert isinstance(data, DailyData)
+        assert session.requests[0][0] == DAILY_DATED_URL
+
+    async def test_http_404(self) -> None:
+        session = FakeSession(response=FakeResponse(404, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="404"):
+            await client.async_get_daily()
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_daily()
+
+    async def test_timeout(self) -> None:
+        session = FakeSession(exception=TimeoutError())
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_daily()
+
+    async def test_invalid_json(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "{not valid json"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Invalid JSON"):
+            await client.async_get_daily()
+
+    async def test_payload_not_dict(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "[1, 2, 3]"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_get_daily()
+
+    async def test_parse_failure(self) -> None:
+        session = FakeSession(response=FakeResponse(200, _body({"not-the-right-shape": True})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="DailyAirQualityIndex"):
+            await client.async_get_daily()
+
+    async def test_user_agent(self, daily_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(daily_payload)))
+        client = LondonAirClient(session=session)
+        await client.async_get_daily()
+        headers = session.requests[0][1]["headers"]
+        assert headers["User-Agent"].startswith("pylondonair/")
+
+    async def test_default_timeout(self, daily_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(daily_payload)))
+        client = LondonAirClient(session=session)
+        await client.async_get_daily()
+        timeout = session.requests[0][1]["timeout"]
+        assert timeout.total == DEFAULT_TIMEOUT
+
+    async def test_base_url_override(self, daily_payload: dict[str, Any]) -> None:
+        custom_base = "http://localhost:8080/AirQuality"
+        custom_url = f"{custom_base}/Daily/MonitoringIndex/Latest/GroupName=London/Json"
+        session = FakeSession(response=FakeResponse(200, _body(daily_payload)))
+        client = LondonAirClient(session=session, base_url=custom_base)
+        await client.async_get_daily()
+        assert session.requests[0][0] == custom_url
+
+    async def test_group_name_override(self, daily_payload: dict[str, Any]) -> None:
+        custom_url = f"{BASE_URL}/Daily/MonitoringIndex/Latest/GroupName=Bristol/Json"
+        session = FakeSession(response=FakeResponse(200, _body(daily_payload)))
+        client = LondonAirClient(session=session, group_name="Bristol")
+        await client.async_get_daily()
+        assert session.requests[0][0] == custom_url
 
 
 class TestAsyncTestConnection:

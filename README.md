@@ -4,9 +4,10 @@ Async Python client for the [London Air](https://www.londonair.org.uk/) hourly
 air-quality monitoring index, published by
 [Imperial College London](https://www.imperial.ac.uk/).
 
-`pylondonair` fetches the hourly monitoring index for the Greater London
-monitoring network and parses it into clean, typed, immutable data models. It
-is the data layer behind the [Home Assistant London Air integration](https://www.home-assistant.io/integrations/london_air/),
+`pylondonair` fetches the hourly and daily monitoring index feeds for the
+Greater London monitoring network and parses them into clean, typed, immutable
+data models. It is the data layer behind the
+[Home Assistant London Air integration](https://www.home-assistant.io/integrations/london_air/),
 but it is a standalone library with no Home Assistant dependency and can be
 used from any async Python project.
 
@@ -75,20 +76,45 @@ parsing the payload. It is intended for config-flow style validation:
 await client.async_test_connection()  # raises LondonAirConnectionError on failure
 ```
 
+### Daily feed
+
+`async_get_daily()` fetches the daily monitoring index. With no argument it
+uses the Latest endpoint; pass a `datetime` to fetch the index for a specific
+date (the API's dated endpoint):
+
+```python
+from datetime import datetime
+
+from pylondonair import LondonAirClient
+
+async with LondonAirClient(timeout=60.0) as client:
+    latest = await client.async_get_daily()
+    historical = await client.async_get_daily(date=datetime(2012, 1, 1))
+
+print(latest.monitoring_index_date)  # aware datetime (Europe/London)
+```
+
+> **Note:** the daily feed is computed server-side and can take tens of
+> seconds to respond. The default 10-second timeout is usually too short for
+> the live daily endpoint; construct the client with a longer `timeout`
+> (e.g. `LondonAirClient(timeout=60.0)`).
+
 ## Data model
 
-`async_update()` returns a `LondonAirData`:
+`async_update()` returns a `LondonAirData`; `async_get_daily()` returns a
+`DailyData`:
 
 | Model | Description |
 | --- | --- |
 | `LondonAirData` | Top level: `group_name`, `time_to_live` (minutes), `authorities` (dict keyed by authority name). |
+| `DailyData` | Top level for the daily feed: `group_name`, `time_to_live` (minutes), `monitoring_index_date` (aware `datetime`), `authorities` (dict keyed by authority name). |
 | `Authority` | A local authority: `name`, `code`, centre coordinates, `sites`, `status`. |
 | `Site` | A monitoring site: `site_code`, `site_name`, `site_type`, coordinates, `updated` (aware `datetime`), `pollutants`, `status`, `number_of_pollutants`. |
 | `Pollutant` | A single species reading: `code`, `description`, `quality` (band), `index`, `summary` (e.g. `"PM10 is Low"`), `index_source`. |
 
 All models are frozen dataclasses (immutable). `Pollutant`, `Site`, and
-`Authority` are also hashable; `LondonAirData` is not, because its
-`authorities` mapping is not hashable.
+`Authority` are also hashable; `LondonAirData` and `DailyData` are not,
+because their `authorities` mapping is not hashable.
 
 ### Status aggregation
 
@@ -105,8 +131,9 @@ Ties are broken by first appearance in the payload.
 
 The feed carries a `@TimeToLive` attribute (minutes) indicating how long the
 data is expected to remain current. `pylondonair` parses it into
-`LondonAirData.time_to_live`. If the attribute is missing or non-numeric it
-defaults to `60` and a warning is logged.
+`LondonAirData.time_to_live` (hourly) and `DailyData.time_to_live` (daily).
+If the attribute is missing or non-numeric it defaults to `60` and a warning
+is logged.
 
 ### WGS84 fields (footgun)
 

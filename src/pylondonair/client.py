@@ -10,14 +10,22 @@ shared session; standalone users may let the client manage one).
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from types import TracebackType
+from urllib.parse import quote
 
 import aiohttp
 
-from .const import BASE_URL, DEFAULT_GROUP_NAME, DEFAULT_TIMEOUT, __version__
+from .const import (
+    BASE_URL,
+    DEFAULT_GROUP_NAME,
+    DEFAULT_TIMEOUT,
+    MONTHS,
+    __version__,
+)
 from .errors import LondonAirConnectionError, LondonAirUpdateError
-from .models import LondonAirData
-from .parser import parse_london_air_data
+from .models import DailyData, LondonAirData
+from .parser import parse_daily_data, parse_london_air_data
 
 #: User-Agent identifying this client to the API operator.
 USER_AGENT = f"pylondonair/{__version__}"
@@ -69,6 +77,24 @@ class LondonAirClient:
         """Return the hourly monitoring index URL for the configured group."""
         return f"{self._base_url}/Hourly/MonitoringIndex/GroupName={self._group_name}/Json"
 
+    def _daily_url(self, date: datetime | None = None) -> str:
+        """Return the daily monitoring index URL for the configured group.
+
+        Args:
+            date: If ``None``, the Latest endpoint is used. Otherwise the
+                dated endpoint, with the date formatted as ``DD Mon YYYY``
+                (fixed English month names, URL-encoded).
+        """
+        if date is None:
+            return (
+                f"{self._base_url}/Daily/MonitoringIndex/Latest/GroupName={self._group_name}/Json"
+            )
+        date_str = f"{date.day:02d} {MONTHS[date.month - 1]} {date.year}"
+        return (
+            f"{self._base_url}/Daily/MonitoringIndex/"
+            f"GroupName={self._group_name}/Date={quote(date_str)}/Json"
+        )
+
     async def async_update(self) -> LondonAirData:
         """Fetch and parse the hourly monitoring index.
 
@@ -101,6 +127,50 @@ class LondonAirClient:
         if not isinstance(payload, dict):
             raise LondonAirUpdateError("London Air API payload is not a JSON object")
         return parse_london_air_data(payload)
+
+    async def async_get_daily(self, date: datetime | None = None) -> DailyData:
+        """Fetch and parse the daily monitoring index.
+
+        Args:
+            date: If ``None``, the Latest daily index is fetched. Otherwise
+                the daily index for the given date (the API's dated
+                endpoint). The date is formatted as ``DD Mon YYYY`` with
+                fixed English month names.
+
+        Returns:
+            The parsed :class:`~pylondonair.models.DailyData`.
+
+        Raises:
+            LondonAirConnectionError: On network, timeout, or non-2xx errors.
+            LondonAirUpdateError: On a malformed or structurally invalid
+                payload.
+
+        Note:
+            The daily feed is computed server-side and can take tens of
+            seconds to respond; consider constructing the client with a
+            longer ``timeout`` (e.g. ``LondonAirClient(timeout=60.0)``).
+        """
+        try:
+            async with self._client_session.get(
+                self._daily_url(date),
+                timeout=aiohttp.ClientTimeout(total=self._timeout),
+                headers={"User-Agent": USER_AGENT},
+            ) as response:
+                if response.status != 200:
+                    raise LondonAirConnectionError(
+                        f"London Air API returned HTTP {response.status}"
+                    )
+                text = await response.text()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise LondonAirConnectionError(f"Request to London Air API failed: {err}") from err
+
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as err:
+            raise LondonAirUpdateError(f"Invalid JSON from London Air API: {err}") from err
+        if not isinstance(payload, dict):
+            raise LondonAirUpdateError("London Air API payload is not a JSON object")
+        return parse_daily_data(payload)
 
     async def async_test_connection(self) -> None:
         """Perform a lightweight connection check (GET + status only).

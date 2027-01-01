@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pylondonair.models import Authority, LondonAirData, Pollutant, Site
+from pylondonair.models import Authority, DailyData, LondonAirData, Pollutant, Site
 
 _LONDON_TZ = ZoneInfo("Europe/London")
 
@@ -115,3 +115,38 @@ class TestLondonAirData:
         data = LondonAirData(group_name="London", time_to_live=38, authorities={})
         with pytest.raises(TypeError):
             hash(data)
+
+
+class TestDailyData:
+    def _make(self, **overrides: Any) -> DailyData:
+        base: dict[str, Any] = {
+            "group_name": "London",
+            "time_to_live": 57,
+            "monitoring_index_date": datetime(2026, 12, 31, tzinfo=_LONDON_TZ),
+            "authorities": {},
+        }
+        base.update(overrides)
+        return DailyData(**base)
+
+    def test_immutable(self) -> None:
+        data = self._make()
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            data.group_name = "X"  # type: ignore[misc]
+
+    def test_field_access(self) -> None:
+        authority = make_authority()
+        data = self._make(authorities={"Merton": authority})
+        assert data.group_name == "London"
+        assert data.time_to_live == 57
+        assert data.monitoring_index_date == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+        assert data.authorities["Merton"] is authority
+
+    def test_composes_authority(self) -> None:
+        data = self._make(authorities={"Merton": make_authority()})
+        assert isinstance(data.authorities["Merton"], Authority)
+
+    def test_not_hashable(self) -> None:
+        # ``authorities`` is a dict, so the top-level model is not hashable
+        # even though it is frozen.
+        with pytest.raises(TypeError):
+            hash(self._make())

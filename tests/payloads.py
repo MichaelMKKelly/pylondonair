@@ -94,3 +94,27 @@ def make_payload(
     if time_to_live is not None:
         hourly["@TimeToLive"] = time_to_live
     return {"HourlyAirQualityIndex": hourly}
+
+
+def make_daily_payload(
+    authorities: Any,
+    group_name: str = "London",
+    time_to_live: Any = "50",
+    monitoring_index_date: str | None = "2026-10-23 00:00:00",
+) -> dict[str, Any]:
+    """Build a full daily payload with the given ``LocalAuthority`` value."""
+    daily: dict[str, Any] = {
+        "@GroupName": group_name,
+        "LocalAuthority": authorities,
+    }
+    if time_to_live is not None:
+        daily["@TimeToLive"] = time_to_live
+    if monitoring_index_date is not None:
+        daily["@MonitoringIndexDate"] = monitoring_index_date
+    return {"DailyAirQualityIndex": daily}
+
+
+def load_daily_fixture() -> dict[str, Any]:
+    """Load the realistic daily-payload fixture (deep-copied per call)."""
+    raw = json.loads((FIXTURES_DIR / "daily_air.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)
