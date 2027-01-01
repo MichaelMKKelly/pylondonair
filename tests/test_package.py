@@ -18,6 +18,7 @@ class TestExports:
         expected = {
             "NO_SPECIES_DATA",
             "Authority",
+            "DailyData",
             "LondonAirClient",
             "LondonAirConnectionError",
             "LondonAirData",

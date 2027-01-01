@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
+### Added
+
+- Daily monitoring index feed support:
+  - `DailyData` model (frozen dataclass): `group_name`, `time_to_live`,
+    `monitoring_index_date` (aware `Europe/London` `datetime`), and
+    `authorities` (dict keyed by authority name).
+  - `LondonAirClient.async_get_daily(date=None)`: fetches and parses the daily
+    feed. `date=None` uses the Latest endpoint; a `datetime` uses the dated
+    endpoint (formatted as `DD Mon YYYY` with fixed English month names).
+  - `DailyData` is exported from the package root.
+- Dual-format date parsing: `@MonitoringIndexDate` (and `@BulletinDate`) are
+  now parsed from both ISO 8601 (e.g. `2026-12-31 00:00:00`) and
+  `DD Mon YYYY` (e.g. `01 Jan 2012`) — the two formats the API uses for the
+  Latest and dated daily endpoints respectively.
+
+### Notes
+
+- The daily feed is computed server-side and can take tens of seconds to
+  respond; the default 10-second timeout is usually too short for the live
+  daily endpoint. Construct the client with a longer `timeout`
+  (e.g. `LondonAirClient(timeout=60.0)`).
+- This release is additive and non-breaking; the hourly feed API is unchanged.
+
 ## [0.1.1] - 2026-10-23
 
 ### Changed

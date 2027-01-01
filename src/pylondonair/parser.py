@@ -22,19 +22,29 @@ Parsing semantics preserved from the current Home Assistant integration:
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .const import DEFAULT_TIME_TO_LIVE, NO_DATA_BAND, NO_SPECIES_DATA
+from .const import (
+    DEFAULT_TIME_TO_LIVE,
+    MONTH_ABBR_TO_NUM,
+    NO_DATA_BAND,
+    NO_SPECIES_DATA,
+)
 from .errors import LondonAirUpdateError
-from .models import Authority, LondonAirData, Pollutant, Site
+from .models import Authority, DailyData, LondonAirData, Pollutant, Site
 
 _LOGGER = logging.getLogger(__name__)
 
 #: Timezone for bulletin dates (Europe/London, DST-aware).
 _LONDON_TZ = ZoneInfo("Europe/London")
+
+#: Matches ``DD Mon YYYY`` (e.g. ``01 Jan 2012``), the format the API echoes
+#: back for a dated ``@MonitoringIndexDate``.
+_DAY_MONTH_YEAR_RE = re.compile(r"^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$")
 
 
 def parse_london_air_data(payload: Mapping[str, object]) -> LondonAirData:
@@ -72,6 +82,49 @@ def parse_london_air_data(payload: Mapping[str, object]) -> LondonAirData:
     return LondonAirData(
         group_name=group_name,
         time_to_live=time_to_live,
+        authorities=authorities,
+    )
+
+
+def parse_daily_data(payload: Mapping[str, object]) -> DailyData:
+    """Parse a raw daily API payload into a :class:`DailyData` model.
+
+    Args:
+        payload: The decoded JSON payload (a JSON object).
+
+    Returns:
+        The parsed model.
+
+    Raises:
+        LondonAirUpdateError: If the payload is structurally invalid (missing
+            or non-object ``DailyAirQualityIndex``, missing ``LocalAuthority``
+            key, or an unparseable ``@MonitoringIndexDate``).
+    """
+    daily = payload.get("DailyAirQualityIndex")
+    if not isinstance(daily, Mapping):
+        raise LondonAirUpdateError(
+            "Missing or invalid 'DailyAirQualityIndex' (expected a JSON object)"
+        )
+
+    group_name = _get_str(daily, "@GroupName")
+    time_to_live = _parse_time_to_live(daily)
+    monitoring_index_date = _parse_london_datetime(
+        daily.get("@MonitoringIndexDate"), field="@MonitoringIndexDate"
+    )
+
+    authorities_raw = daily.get("LocalAuthority")
+    if authorities_raw is None:
+        raise LondonAirUpdateError("Missing 'LocalAuthority' key")
+
+    authorities: dict[str, Authority] = {}
+    for authority_raw in _as_list(authorities_raw):
+        authority = _parse_authority(authority_raw)
+        authorities[authority.name] = authority
+
+    return DailyData(
+        group_name=group_name,
+        time_to_live=time_to_live,
+        monitoring_index_date=monitoring_index_date,
         authorities=authorities,
     )
 
@@ -115,7 +168,7 @@ def _parse_site(raw: object) -> Site:
     longitude = _get_str(raw, "@Longitude")
     latitude_wgs84 = _optional_str(raw, "@LatitudeWGS84")
     longitude_wgs84 = _optional_str(raw, "@LongitudeWGS84")
-    updated = _parse_bulletin_date(raw.get("@BulletinDate"))
+    updated = _parse_london_datetime(raw.get("@BulletinDate"))
 
     pollutants = _parse_species(raw.get("Species"))
     status = _site_status(pollutants)
@@ -170,19 +223,56 @@ def _derive_site_name(full_name: str) -> str:
     return full_name
 
 
-def _parse_bulletin_date(raw: object) -> datetime:
-    """Parse ``@BulletinDate`` into an aware ``Europe/London`` datetime.
+def _parse_london_datetime(raw: object, field: str = "@BulletinDate") -> datetime:
+    """Parse a London Air datetime attribute into an aware ``Europe/London``
+    datetime.
+
+    Handles the two formats the API uses:
+
+    - ISO 8601, e.g. ``2026-12-31 00:00:00`` (``@BulletinDate`` and the
+      Latest feed's ``@MonitoringIndexDate``).
+    - ``DD Mon YYYY`` with a fixed English month name, e.g. ``01 Jan 2012``
+      (a dated request's ``@MonitoringIndexDate``).
+
+    Args:
+        raw: The raw attribute value.
+        field: The attribute name, used only in error messages.
 
     Raises:
-        LondonAirUpdateError: If the value is missing or unparseable.
+        LondonAirUpdateError: If the value is missing, not a string, or
+            unparseable in either format.
     """
     if not isinstance(raw, str) or not raw:
-        raise LondonAirUpdateError(f"Missing or invalid @BulletinDate: {raw!r}")
-    try:
-        naive = datetime.fromisoformat(raw)
-    except ValueError as err:
-        raise LondonAirUpdateError(f"Unparseable @BulletinDate: {raw!r}") from err
+        raise LondonAirUpdateError(f"Missing or invalid {field}: {raw!r}")
+    naive = _try_parse_iso(raw)
+    if naive is None:
+        naive = _try_parse_day_month_year(raw)
+    if naive is None:
+        raise LondonAirUpdateError(f"Unparseable {field}: {raw!r}")
     return naive.replace(tzinfo=_LONDON_TZ)
+
+
+def _try_parse_iso(raw: str) -> datetime | None:
+    """Parse an ISO 8601 datetime, or ``None`` if it does not match."""
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _try_parse_day_month_year(raw: str) -> datetime | None:
+    """Parse a ``DD Mon YYYY`` datetime (fixed English month), or ``None``."""
+    match = _DAY_MONTH_YEAR_RE.match(raw)
+    if match is None:
+        return None
+    day, month_abbr, year = match.groups()
+    month = MONTH_ABBR_TO_NUM.get(month_abbr)
+    if month is None:
+        return None
+    try:
+        return datetime(int(year), month, int(day))
+    except ValueError:
+        return None
 
 
 def _parse_time_to_live(hourly: Mapping[str, object]) -> int:

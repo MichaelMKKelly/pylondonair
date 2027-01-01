@@ -115,3 +115,25 @@ class LondonAirData:
     group_name: str
     time_to_live: int
     authorities: dict[str, Authority]
+
+
+@dataclass(frozen=True)
+class DailyData:
+    """The parsed daily monitoring index for a group.
+
+    Attributes:
+        group_name: ``@GroupName``.
+        time_to_live: ``@TimeToLive`` in minutes (a freshness signal).
+            Defaults to 60 if the API omits or corrupts the value.
+        monitoring_index_date: ``@MonitoringIndexDate`` parsed to an aware
+            ``Europe/London`` ``datetime``. The API sends this as ISO 8601 for
+            the Latest feed (e.g. ``2026-12-31 00:00:00``) and as ``DD Mon
+            YYYY`` with a fixed English month name for a dated request (e.g.
+            ``01 Jan 2012``); both are normalised here.
+        authorities: All authorities present in the payload, keyed by name.
+    """
+
+    group_name: str
+    time_to_live: int
+    monitoring_index_date: datetime
+    authorities: dict[str, Authority]
