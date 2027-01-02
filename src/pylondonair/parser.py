@@ -10,11 +10,17 @@ Parsing semantics preserved from the current Home Assistant integration:
 - ``LocalAuthority``, ``Site``, and ``Species`` each may be **absent, a single
   object, or a list** — all are normalised to a list.
 - ``site_name`` is the substring after the last ``" - "`` in ``@SiteName``.
-- Species with ``@AirQualityBand == "No data"`` are skipped.
-- A site with no usable species gets the ``NO_SPECIES_DATA`` sentinel.
-- Per-site status is the most common band; per-authority status is the most
-  common site status (excluding the sentinel). Ties break deterministically by
-  first-in-payload order.
+- Species with ``@AirQualityBand == "No data"`` are included, marked with
+  ``quality == NO_DATA_BAND`` and a normalised empty ``index``.
+- Species are deduplicated by ``@SpeciesCode`` per site: a later entry with
+  data replaces an earlier no-data entry; otherwise the first entry in feed
+  order wins.
+- Sites are deduplicated by ``@SiteCode`` per authority, and duplicate
+  authority names no longer overwrite (first-in-payload order wins).
+- A site with no species with data gets the ``NO_SPECIES_DATA`` sentinel.
+- Per-site status is the most common band over species with data;
+  per-authority status is the most common site status (excluding the
+  sentinel). Ties break deterministically by first-in-payload order.
 - All authorities in the payload are returned (keyed by name); the library
   does not hard-code any authority list.
 - The Hourly SiteCode variant uses a lowercase ``"species"`` key and
@@ -90,7 +96,13 @@ def parse_london_air_data(payload: Mapping[str, object]) -> LondonAirData:
     authorities: dict[str, Authority] = {}
     for authority_raw in _as_list(authorities_raw):
         authority = _parse_authority(authority_raw)
-        authorities[authority.name] = authority
+        if authority.name in authorities:
+            _LOGGER.debug(
+                "Duplicate authority %r in feed; keeping the first entry",
+                authority.name,
+            )
+        else:
+            authorities[authority.name] = authority
 
     return LondonAirData(
         group_name=group_name,
@@ -132,7 +144,13 @@ def parse_daily_data(payload: Mapping[str, object]) -> DailyData:
     authorities: dict[str, Authority] = {}
     for authority_raw in _as_list(authorities_raw):
         authority = _parse_authority(authority_raw)
-        authorities[authority.name] = authority
+        if authority.name in authorities:
+            _LOGGER.debug(
+                "Duplicate authority %r in feed; keeping the first entry",
+                authority.name,
+            )
+        else:
+            authorities[authority.name] = authority
 
     return DailyData(
         group_name=group_name,
@@ -167,10 +185,19 @@ def parse_species_list(payload: Mapping[str, object]) -> list[SpeciesInfo]:
         raise LondonAirUpdateError("Missing 'Species' key")
 
     species: list[SpeciesInfo] = []
+    seen_codes: set[str] = set()
     for item in _as_list(species_raw):
         if not isinstance(item, Mapping):
             raise LondonAirUpdateError(f"Species entry is not a JSON object: {type(item).__name__}")
-        species.append(_parse_species_info(item))
+        info = _parse_species_info(item)
+        if info.code in seen_codes:
+            _LOGGER.debug(
+                "Duplicate species %r in reference list; keeping the first entry",
+                info.code,
+            )
+            continue
+        seen_codes.add(info.code)
+        species.append(info)
     return species
 
 
@@ -334,7 +361,19 @@ def _parse_authority(raw: object) -> Authority:
     centre_latitude_wgs84 = _optional_str(raw, "@LaCentreLatitudeWGS84")
     centre_longitude_wgs84 = _optional_str(raw, "@LaCentreLongitudeWGS84")
 
-    sites = tuple(_parse_site(site) for site in _as_list(raw.get("Site")))
+    sites_by_code: dict[str, Site] = {}
+    for site_raw in _as_list(raw.get("Site")):
+        site = _parse_site(site_raw)
+        existing = sites_by_code.get(site.site_code)
+        if existing is None:
+            sites_by_code[site.site_code] = site
+        else:
+            _LOGGER.debug(
+                "Duplicate site %r for authority %r in feed; keeping the first entry",
+                site.site_code,
+                name,
+            )
+    sites = tuple(sites_by_code.values())
     status = _authority_status(sites)
 
     return Authority(
@@ -368,7 +407,7 @@ def _parse_site(raw: object) -> Site:
     species_raw = raw.get("Species")
     if species_raw is None:
         species_raw = raw.get("species")
-    pollutants = _parse_species(species_raw)
+    pollutants = _parse_species(species_raw, site_code)
     status = _site_status(pollutants)
 
     return Site(
@@ -386,17 +425,20 @@ def _parse_site(raw: object) -> Site:
     )
 
 
-def _parse_species(raw: object) -> tuple[Pollutant, ...]:
-    """Parse the ``Species`` field, skipping ``"No data"`` bands."""
-    pollutants: list[Pollutant] = []
+def _parse_species(raw: object, site_code: str) -> tuple[Pollutant, ...]:
+    """Parse the ``Species`` field, including ``"No data"`` bands.
+
+    At most one entry per ``@SpeciesCode`` is emitted: a later entry with data
+    replaces an earlier no-data entry; otherwise the first entry in feed order
+    wins. A ``logging.debug`` message is emitted when a duplicate is dropped.
+    """
+    by_code: dict[str, Pollutant] = {}
     for species_raw in _as_list(raw):
         if not isinstance(species_raw, Mapping):
             raise LondonAirUpdateError(
                 f"Species entry is not a JSON object: {type(species_raw).__name__}"
             )
         band = _get_str(species_raw, "@AirQualityBand")
-        if band == NO_DATA_BAND:
-            continue
         code = _get_str(species_raw, "@SpeciesCode")
         # The Hourly SiteCode variant uses ``@SpeciesName`` instead of
         # ``@SpeciesDescription``; fall back to it when the canonical key is
@@ -404,19 +446,34 @@ def _parse_species(raw: object) -> tuple[Pollutant, ...]:
         description = _get_str(species_raw, "@SpeciesDescription")
         if not description:
             description = _get_str(species_raw, "@SpeciesName")
-        index = _get_str(species_raw, "@AirQualityIndex")
+        # The API is inconsistent about the index for no-data species ("" in
+        # the daily feed, "0" in the hourly feed); normalise to "".
+        index = "" if band == NO_DATA_BAND else _get_str(species_raw, "@AirQualityIndex")
         index_source = _optional_str(species_raw, "@IndexSource")
-        pollutants.append(
-            Pollutant(
-                code=code,
-                description=description,
-                quality=band,
-                index=index,
-                summary=f"{code} is {band}",
-                index_source=index_source,
-            )
+        pollutant = Pollutant(
+            code=code,
+            description=description,
+            quality=band,
+            index=index,
+            summary=f"{code} is {band}",
+            index_source=index_source,
         )
-    return tuple(pollutants)
+        existing = by_code.get(code)
+        if existing is None:
+            by_code[code] = pollutant
+            continue
+        # Prefer the entry with data over an earlier no-data entry; otherwise
+        # the first entry in feed order wins.
+        replace = band != NO_DATA_BAND and existing.quality == NO_DATA_BAND
+        _LOGGER.debug(
+            "Duplicate species %r for site %r in feed; keeping the %s entry",
+            code,
+            site_code,
+            "later (with data)" if replace else "first",
+        )
+        if replace:
+            by_code[code] = pollutant
+    return tuple(by_code.values())
 
 
 def _parse_species_info(item: Mapping[str, object]) -> SpeciesInfo:
@@ -576,10 +633,15 @@ def _optional_empty_str(raw: Mapping[str, object], key: str) -> str | None:
 
 
 def _site_status(pollutants: tuple[Pollutant, ...]) -> str:
-    """Return the site status: most common quality, or the sentinel."""
-    if not pollutants:
+    """Return the site status: most common quality with data, or the sentinel.
+
+    ``NO_DATA_BAND`` entries are excluded from the vote so that a site whose
+    species all lack a reading still reports ``NO_SPECIES_DATA``.
+    """
+    bands = [pollutant.quality for pollutant in pollutants if pollutant.quality != NO_DATA_BAND]
+    if not bands:
         return NO_SPECIES_DATA
-    return _most_common([pollutant.quality for pollutant in pollutants])
+    return _most_common(bands)
 
 
 def _authority_status(sites: tuple[Site, ...]) -> str | None:

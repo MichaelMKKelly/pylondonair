@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2027-01-02
+
+### Added
+
+- No-data species are now included in `Site.pollutants` (marked
+  `quality == NO_DATA_BAND`); `NO_DATA_BAND` is exported from the package
+  root.
+
+### Changed
+
+- `Site.pollutants` is deduplicated by species code (with-data entry
+  preferred, first-in-feed-order wins ties); `Site.number_of_pollutants`
+  now counts no-data entries; no-data `index` is normalised to `""`.
+- Sites are deduplicated by code within an authority; duplicate authority
+  names no longer overwrite; duplicate species codes in the reference list
+  collapse.
+
 ## [0.4.0] - 2027-01-02
 
 ### Added

@@ -16,6 +16,7 @@ class TestExports:
 
     def test_expected_exports(self) -> None:
         expected = {
+            "NO_DATA_BAND",
             "NO_SPECIES_DATA",
             "Authority",
             "DailyData",

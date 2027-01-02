@@ -259,8 +259,8 @@ which surfaces as `LondonAirUpdateError`.
 | `LondonAirData` | Top level: `group_name`, `time_to_live` (minutes), `authorities` (dict keyed by authority name). |
 | `DailyData` | Top level for the daily feed: `group_name`, `time_to_live` (minutes), `monitoring_index_date` (aware `datetime`), `authorities` (dict keyed by authority name). |
 | `Authority` | A local authority: `name`, `code`, centre coordinates, `sites`, `status`. |
-| `Site` | A monitoring site: `site_code`, `site_name`, `site_type`, coordinates, `updated` (aware `datetime`), `pollutants`, `status`, `number_of_pollutants`. |
-| `Pollutant` | A single species reading: `code`, `description`, `quality` (band), `index`, `summary` (e.g. `"PM10 is Low"`), `index_source`. |
+| `Site` | A monitoring site: `site_code`, `site_name`, `site_type`, coordinates, `updated` (aware `datetime`), `pollutants` (including `"No data"` entries), `status`, `number_of_pollutants`. |
+| `Pollutant` | A single species reading: `code`, `description`, `quality` (band), `index` (`""` for no-data entries), `summary` (e.g. `"PM10 is Low"`), `index_source`. |
 | `SpeciesInfo` | A commonly monitored species (reference data): `code`, `name`, `description`, `health_effect`, `link`. |
 | `MonitoringSite` | A monitoring site (reference data): `site_code`, `site_name`, `local_authority_code`, `local_authority_name`, `site_type`, `date_opened` / `date_closed` (aware `datetime`; `None` when open), `latitude` / `longitude` / `latitude_wgs84` / `longitude_wgs84` (`str | None`), `display_offset_x`, `display_offset_y`, `data_owner`, `data_manager`, `site_link`. |
 | `HealthAdvice` | Health advice for a band: `band`, `lower_index`, `upper_index`, `advice` (tuple of `HealthAdviceItem`). |
@@ -273,14 +273,37 @@ not, because their `authorities` mapping is not hashable.
 
 ### Status aggregation
 
-- `Site.status` is the most common pollutant quality band at that site. If a
-  site has no usable species it is the sentinel string `no_species_data`
-  (exported as `NO_SPECIES_DATA`).
+- `Site.status` is the most common pollutant quality band at that site over
+  species with data. If no species at the site has data it is the sentinel
+  string `no_species_data` (exported as `NO_SPECIES_DATA`).
 - `Authority.status` is the most common site status, excluding the sentinel.
   It is `None` when the authority has no sites or all sites are
   `no_species_data`.
 
 Ties are broken by first appearance in the payload.
+
+### No-data species
+
+Species whose `@AirQualityBand` is `"No data"` are included in
+`Site.pollutants` with `quality == "No data"` (exported as `NO_DATA_BAND`)
+and a normalised empty `index` (`""`). They are excluded from the
+`Site.status` vote.
+
+### Deduplication
+
+The parser guarantees at most one entry per key:
+
+- `Site.pollutants`: at most one entry per species code. A later entry with
+  data replaces an earlier no-data entry; otherwise the first entry in feed
+  order wins.
+- `Authority.sites`: at most one site per `@SiteCode`; the first entry in
+  feed order wins.
+- `LondonAirData.authorities` / `DailyData.authorities`: at most one entry
+  per authority name; the first entry in feed order wins.
+- `parse_species_list`: at most one entry per species code; the first entry
+  in feed order wins.
+
+Dropped duplicates are logged at `DEBUG` level.
 
 ### `@TimeToLive`
 
