@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pylondonair.const import DEFAULT_TIME_TO_LIVE, NO_SPECIES_DATA
+from pylondonair.const import DEFAULT_TIME_TO_LIVE, NO_DATA_BAND, NO_SPECIES_DATA
 from pylondonair.errors import LondonAirUpdateError
 from pylondonair.models import (
     DailyData,
@@ -124,8 +124,12 @@ class TestParseLondonAirData:
         assert sutton.status == "Very high"
         su1 = sutton.sites[0]
         assert su1.site_name == "High Street"
-        assert su1.number_of_pollutants == 2  # "No data" O3 skipped
-        assert [p.code for p in su1.pollutants] == ["PM10", "NO2"]
+        assert su1.number_of_pollutants == 3  # includes the "No data" O3
+        assert [p.code for p in su1.pollutants] == ["PM10", "NO2", "O3"]
+        o3 = su1.pollutants[2]
+        assert o3.quality == NO_DATA_BAND
+        assert o3.index == ""  # the fixture's "0" is normalised to ""
+        assert o3.summary == "O3 is No data"
 
     def test_hourly_site_fixture(self) -> None:
         # The Hourly SiteCode variant uses a lowercase "species" key and
@@ -253,16 +257,20 @@ class TestParseDailyData:
         assert gt1.pollutants[0].code == "NO2"
         assert gt1.updated == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
 
-        # Array Site: one site with empty WGS84 and a skipped "No data" band,
-        # one site with present WGS84.
+        # Array Site: one site with empty WGS84 and a duplicate O3 (the
+        # no-data entry is deduped in favour of the with-data entry), one
+        # site with present WGS84.
         bexley = data.authorities["Bexley"]
         assert len(bexley.sites) == 2
         assert bexley.status == "Low"
         bq7 = bexley.sites[0]
         assert bq7.site_name == "Belvedere West"
         assert bq7.latitude_wgs84 == ""
-        assert bq7.number_of_pollutants == 4  # "No data" O3 skipped
+        assert bq7.number_of_pollutants == 4  # duplicate O3 deduped
         assert [p.code for p in bq7.pollutants] == ["NO2", "O3", "PM10", "PM25"]
+        o3 = bq7.pollutants[1]
+        assert o3.quality == "Low"  # the with-data entry wins the dedup
+        assert o3.index == "3"
         bq9 = bexley.sites[1]
         assert bq9.site_name == "Slade Green FIDAS"
         assert bq9.latitude_wgs84 == "6704140.10457"
@@ -516,6 +524,21 @@ class TestSiteStatus:
         )
         assert _site_status(pollutants) == "Moderate"
 
+    def test_no_data_excluded_from_vote(self) -> None:
+        pollutants = (
+            Pollutant("A", "a", NO_DATA_BAND, "", "A is No data"),
+            Pollutant("B", "b", NO_DATA_BAND, "", "B is No data"),
+            Pollutant("C", "c", "Low", "1", "C is Low"),
+        )
+        assert _site_status(pollutants) == "Low"
+
+    def test_all_no_data(self) -> None:
+        pollutants = (
+            Pollutant("A", "a", NO_DATA_BAND, "", "A is No data"),
+            Pollutant("B", "b", NO_DATA_BAND, "", "B is No data"),
+        )
+        assert _site_status(pollutants) == NO_SPECIES_DATA
+
 
 class TestAuthorityStatus:
     def test_no_sites(self) -> None:
@@ -546,6 +569,135 @@ class TestMostCommon:
         assert _most_common(["x"]) == "x"
 
 
+class TestNoDataSpecies:
+    def test_no_data_included_with_normalised_index(self) -> None:
+        # The hourly feed sends "0" as the no-data index; it is normalised to "".
+        site = make_site(species=make_species(code="O3", band=NO_DATA_BAND, index="0"))
+        authority = make_authority("Test", sites=site)
+        data = parse_london_air_data(make_payload(authority))
+        pollutants = data.authorities["Test"].sites[0].pollutants
+        assert len(pollutants) == 1
+        assert pollutants[0].code == "O3"
+        assert pollutants[0].quality == NO_DATA_BAND
+        assert pollutants[0].index == ""
+        assert pollutants[0].summary == "O3 is No data"
+
+    def test_no_data_empty_index_stays_empty(self) -> None:
+        # The daily feed sends "" as the no-data index; it stays "".
+        site = make_site(species=make_species(code="O3", band=NO_DATA_BAND, index=""))
+        authority = make_authority("Test", sites=site)
+        data = parse_london_air_data(make_payload(authority))
+        assert data.authorities["Test"].sites[0].pollutants[0].index == ""
+
+    def test_all_no_data_site(self) -> None:
+        site = make_site(
+            species=[
+                make_species(code="O3", band=NO_DATA_BAND, index="0"),
+                make_species(code="NO2", band=NO_DATA_BAND, index="0"),
+            ]
+        )
+        authority = make_authority("Test", sites=site)
+        data = parse_london_air_data(make_payload(authority))
+        site_model = data.authorities["Test"].sites[0]
+        assert len(site_model.pollutants) == 2
+        assert site_model.number_of_pollutants == 2
+        assert site_model.status == NO_SPECIES_DATA
+
+
+class TestSpeciesDedup:
+    def test_no_data_first_with_data_later_wins(self, caplog: pytest.LogCaptureFixture) -> None:
+        site = make_site(
+            species=[
+                make_species(code="O3", band=NO_DATA_BAND, index="0"),
+                make_species(code="O3", band="Low", index="3"),
+            ]
+        )
+        authority = make_authority("Test", sites=site)
+        with caplog.at_level(logging.DEBUG):
+            data = parse_london_air_data(make_payload(authority))
+        pollutants = data.authorities["Test"].sites[0].pollutants
+        assert [p.code for p in pollutants] == ["O3"]
+        assert pollutants[0].quality == "Low"
+        assert pollutants[0].index == "3"
+        assert "Duplicate species" in caplog.text
+
+    def test_with_data_first_no_data_later_keeps_first(self) -> None:
+        site = make_site(
+            species=[
+                make_species(code="O3", band="Low", index="3"),
+                make_species(code="O3", band=NO_DATA_BAND, index="0"),
+            ]
+        )
+        authority = make_authority("Test", sites=site)
+        data = parse_london_air_data(make_payload(authority))
+        pollutants = data.authorities["Test"].sites[0].pollutants
+        assert [p.code for p in pollutants] == ["O3"]
+        assert pollutants[0].quality == "Low"
+        assert pollutants[0].index == "3"
+
+    def test_data_data_tie_keeps_first(self) -> None:
+        site = make_site(
+            species=[
+                make_species(code="O3", band="Low", index="3"),
+                make_species(code="O3", band="Moderate", index="4"),
+            ]
+        )
+        authority = make_authority("Test", sites=site)
+        data = parse_london_air_data(make_payload(authority))
+        pollutants = data.authorities["Test"].sites[0].pollutants
+        assert [p.code for p in pollutants] == ["O3"]
+        assert pollutants[0].quality == "Low"
+        assert pollutants[0].index == "3"
+
+    def test_no_data_no_data_tie_keeps_first(self) -> None:
+        site = make_site(
+            species=[
+                make_species(code="O3", band=NO_DATA_BAND, index="0"),
+                make_species(code="O3", band=NO_DATA_BAND, index=""),
+            ]
+        )
+        authority = make_authority("Test", sites=site)
+        data = parse_london_air_data(make_payload(authority))
+        pollutants = data.authorities["Test"].sites[0].pollutants
+        assert [p.code for p in pollutants] == ["O3"]
+        assert pollutants[0].quality == NO_DATA_BAND
+        assert pollutants[0].index == ""
+
+
+class TestSiteDedup:
+    def test_duplicate_site_codes_collapse_first_wins(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        first = make_site(site_name="Test - First", species=make_species(code="PM10"))
+        second = make_site(site_name="Test - Second", species=make_species(code="NO2"))
+        authority = make_authority("Test", sites=[first, second])
+        with caplog.at_level(logging.DEBUG):
+            data = parse_london_air_data(make_payload(authority))
+        sites = data.authorities["Test"].sites
+        assert len(sites) == 1
+        assert sites[0].site_name == "First"
+        assert [p.code for p in sites[0].pollutants] == ["PM10"]
+        assert "Duplicate site" in caplog.text
+
+
+class TestAuthorityDedup:
+    def test_duplicate_authority_names_first_wins(self, caplog: pytest.LogCaptureFixture) -> None:
+        first = make_authority("Test", sites=make_site(species=make_species(code="PM10")))
+        second = make_authority("Test", sites=make_site(species=make_species(code="NO2")))
+        with caplog.at_level(logging.DEBUG):
+            data = parse_london_air_data(make_payload([first, second]))
+        assert set(data.authorities) == {"Test"}
+        assert [p.code for p in data.authorities["Test"].sites[0].pollutants] == ["PM10"]
+        assert "Duplicate authority" in caplog.text
+
+    def test_duplicate_authority_names_daily_first_wins(self) -> None:
+        first = make_authority("Test", sites=make_site(species=make_species(code="PM10")))
+        second = make_authority("Test", sites=make_site(species=make_species(code="NO2")))
+        data = parse_daily_data(make_daily_payload([first, second]))
+        assert set(data.authorities) == {"Test"}
+        assert [p.code for p in data.authorities["Test"].sites[0].pollutants] == ["PM10"]
+
+
 class TestParseSpeciesList:
     def test_full_payload(self, species_payload: dict[str, Any]) -> None:
         species = parse_species_list(species_payload)
@@ -565,6 +717,16 @@ class TestParseSpeciesList:
         assert len(species) == 1
         assert species[0].code == "NO2"
         assert species[0].name == "Nitrogen Dioxide"
+
+    def test_duplicate_codes_collapse_first_wins(self, caplog: pytest.LogCaptureFixture) -> None:
+        first = make_species_entry()
+        second = make_species_entry(**{"@SpeciesName": "Different Name"})
+        with caplog.at_level(logging.DEBUG):
+            species = parse_species_list(make_species_payload([first, second]))
+        assert len(species) == 1
+        assert species[0].code == "NO2"
+        assert species[0].name == "Nitrogen Dioxide"  # first entry wins
+        assert "Duplicate species" in caplog.text
 
     def test_empty_list(self) -> None:
         assert parse_species_list(make_species_payload([])) == []

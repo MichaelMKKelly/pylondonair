@@ -47,10 +47,13 @@ class Site:
         longitude: ``@Longitude`` (decimal degrees, kept as a string).
         updated: ``@BulletinDate`` parsed to an aware ``Europe/London``
             ``datetime`` (DST handled via ``zoneinfo``).
-        pollutants: The site's usable species (``"No data"`` bands skipped).
-        status: Most common pollutant ``quality``, or ``NO_SPECIES_DATA`` if
-            the site has no usable species.
-        number_of_pollutants: ``len(pollutants)``.
+        pollutants: The site's species, including ``"No data"`` entries
+            (marked ``quality == NO_DATA_BAND``); at most one entry per
+            species code.
+        status: Most common pollutant ``quality`` over species with data, or
+            ``NO_SPECIES_DATA`` if no species has data.
+        number_of_pollutants: ``len(pollutants)`` (including ``"No data"``
+            entries).
         latitude_wgs84: ``@LatitudeWGS84``. **Warning:** despite the name this
             is a projected coordinate in metres, NOT decimal degrees. Use
             :attr:`latitude` for decimal degrees.

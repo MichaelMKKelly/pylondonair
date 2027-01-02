@@ -11,7 +11,7 @@ checkers.
 from __future__ import annotations
 
 from .client import LondonAirClient
-from .const import NO_SPECIES_DATA, __version__
+from .const import NO_DATA_BAND, NO_SPECIES_DATA, __version__
 from .errors import LondonAirConnectionError, LondonAirError, LondonAirUpdateError
 from .models import (
     Authority,
@@ -26,6 +26,7 @@ from .models import (
 )
 
 __all__ = [
+    "NO_DATA_BAND",
     "NO_SPECIES_DATA",
     "Authority",
     "DailyData",
