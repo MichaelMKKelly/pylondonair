@@ -1,0 +1,118 @@
+{
+  "DailyAirQualityIndex": {
+    "@MonitoringIndexDate": "2026-12-31 00:00:00",
+    "@TimeToLive": "59",
+    "LocalAuthority": {
+      "@LocalAuthorityCode": "24",
+      "@LocalAuthorityName": "Merton",
+      "@LaCentreLatitude": "51.415672",
+      "@LaCentreLongitude": "-0.191814",
+      "@LaCentreLatitudeWGS84": "6695153.285882",
+      "@LaCentreLongitudeWGS84": "-21352.636807",
+      "Site": [
+        {
+          "@BulletinDate": "2026-12-31 00:00:00",
+          "@SiteCode": "ME2",
+          "@SiteName": "Merton - Merton Road",
+          "@SiteType": "Roadside",
+          "@Latitude": "51.4161384794862",
+          "@Longitude": "-0.192230805042824",
+          "@LatitudeWGS84": "6695236.54926",
+          "@LongitudeWGS84": "-21399.0353321",
+          "Species": [
+            {
+              "@SpeciesCode": "NO2",
+              "@SpeciesDescription": "Nitrogen Dioxide",
+              "@AirQualityIndex": "1",
+              "@AirQualityBand": "Low",
+              "@IndexSource": "Measurement"
+            },
+            {
+              "@SpeciesCode": "PM10",
+              "@SpeciesDescription": "PM10 Particulate",
+              "@AirQualityIndex": "1",
+              "@AirQualityBand": "Low",
+              "@IndexSource": "Measurement"
+            },
+            {
+              "@SpeciesCode": "PM25",
+              "@SpeciesDescription": "PM2.5 Particulate",
+              "@AirQualityIndex": "1",
+              "@AirQualityBand": "Low",
+              "@IndexSource": "Measurement"
+            }
+          ]
+        },
+        {
+          "@BulletinDate": "2026-12-31 00:00:00",
+          "@SiteCode": "ME9",
+          "@SiteName": "Merton - Morden Civic Centre 2",
+          "@SiteType": "Roadside",
+          "@Latitude": "51.40162",
+          "@Longitude": "-0.19589212",
+          "@LatitudeWGS84": "6692543.79001",
+          "@LongitudeWGS84": "-21810.7165116",
+          "Species": {
+            "@SpeciesCode": "NO2",
+            "@SpeciesDescription": "Nitrogen Dioxide",
+            "@AirQualityIndex": "1",
+            "@AirQualityBand": "Low",
+            "@IndexSource": "Measurement"
+          }
+        },
+        {
+          "@BulletinDate": "2026-12-31 00:00:00",
+          "@SiteCode": "MEA",
+          "@SiteName": "Merton - Mitcham",
+          "@SiteType": "Roadside",
+          "@Latitude": "51.4055473441872",
+          "@Longitude": "-0.164596893540707",
+          "@LatitudeWGS84": "6693346.314",
+          "@LongitudeWGS84": "-18322.842",
+          "Species": [
+            {
+              "@SpeciesCode": "NO2",
+              "@SpeciesDescription": "Nitrogen Dioxide",
+              "@AirQualityIndex": "1",
+              "@AirQualityBand": "Low",
+              "@IndexSource": "Measurement"
+            },
+            {
+              "@SpeciesCode": "PM25",
+              "@SpeciesDescription": "PM2.5 Particulate",
+              "@AirQualityIndex": "1",
+              "@AirQualityBand": "Low",
+              "@IndexSource": "Measurement"
+            }
+          ]
+        },
+        {
+          "@BulletinDate": "2026-12-31 00:00:00",
+          "@SiteCode": "MEB",
+          "@SiteName": "Merton - Plough Lane Wimbledon",
+          "@SiteType": "Roadside",
+          "@Latitude": "51.4304273690564",
+          "@Longitude": "-0.185811823620255",
+          "@LatitudeWGS84": "6697718.747",
+          "@LongitudeWGS84": "-20684.478",
+          "Species": [
+            {
+              "@SpeciesCode": "PM10",
+              "@SpeciesDescription": "PM10 Particulate",
+              "@AirQualityIndex": "1",
+              "@AirQualityBand": "Low",
+              "@IndexSource": "Measurement"
+            },
+            {
+              "@SpeciesCode": "PM25",
+              "@SpeciesDescription": "PM2.5 Particulate",
+              "@AirQualityIndex": "1",
+              "@AirQualityBand": "Low",
+              "@IndexSource": "Measurement"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

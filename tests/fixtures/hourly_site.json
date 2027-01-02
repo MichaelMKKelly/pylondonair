@@ -1,0 +1,46 @@
+{
+  "HourlyAirQualityIndex": {
+    "@TimeToLive": "59",
+    "LocalAuthority": {
+      "@LocalAuthorityName": "Merton",
+      "@LocalAuthorityCode": "24",
+      "@LaCentreLatitude": "51.415672",
+      "@LaCentreLongitude": "-0.191814",
+      "@LaCentreLongitudeWGS84": "-21352.636807",
+      "@LaCentreLatitudeWGS84": "6695153.285882",
+      "Site": {
+        "@LatitudeWGS84": "6695236.54926",
+        "@LongitudeWGS84": "-21399.0353321",
+        "@Longitude": "-0.192230805042824",
+        "@Latitude": "51.4161384794862",
+        "@SiteType": "Roadside",
+        "@SiteCode": "ME2",
+        "@SiteName": "Merton - Merton Road",
+        "@BulletinDate": "2027-01-02 04:00:00",
+        "species": [
+          {
+            "@SpeciesName": "Nitrogen Dioxide",
+            "@SpeciesCode": "NO2",
+            "@AirQualityIndex": "1",
+            "@AirQualityBand": "Low",
+            "@IndexSource": "Measurement"
+          },
+          {
+            "@SpeciesName": "PM10 Particulate",
+            "@SpeciesCode": "PM10",
+            "@AirQualityIndex": "1",
+            "@AirQualityBand": "Low",
+            "@IndexSource": "Trigger"
+          },
+          {
+            "@SpeciesName": "PM2.5 Particulate",
+            "@SpeciesCode": "PM25",
+            "@AirQualityIndex": "1",
+            "@AirQualityBand": "Low",
+            "@IndexSource": "Trigger"
+          }
+        ]
+      }
+    }
+  }
+}

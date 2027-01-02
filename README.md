@@ -175,6 +175,80 @@ Each `HealthAdvice` carries the `band`, the inclusive `lower_index` /
 > `pylondonair` preserves each feed's exact strings; compare
 > case-insensitively if you need to match across feeds.
 
+## Scoped queries
+
+In addition to the group-wide feeds above, the API supports querying a single
+monitoring site or a single local authority, and looking up a single species
+by its code. These scoped variants return the same data models as their
+group-wide counterparts, but narrowed to the requested scope.
+
+> **Note:** scoped results carry an empty `group_name` (`""`): the API does
+> not echo a `@GroupName` for scoped endpoints.
+
+### Hourly, single site
+
+`async_update_site(site_code)` fetches the hourly monitoring index for a
+single site:
+
+```python
+async with LondonAirClient() as client:
+    data = await client.async_update_site("ME2")
+
+print(data.authorities["Merton"].sites[0].site_code)  # "ME2"
+```
+
+An unknown site code returns HTTP 200 with a `null` body, which surfaces as
+`LondonAirUpdateError`.
+
+### Daily, single site
+
+`async_get_daily_site(site_code, date=None)` fetches the daily monitoring
+index for a single site. With no argument it uses the Latest endpoint; pass a
+`datetime` to fetch a specific date:
+
+```python
+from datetime import datetime
+
+async with LondonAirClient(timeout=60.0) as client:
+    latest = await client.async_get_daily_site("ME2")
+    historical = await client.async_get_daily_site("ME2", date=datetime(2012, 1, 1))
+```
+
+### Daily, single local authority
+
+`async_get_daily_authority(local_authority_code, date=None)` fetches the daily
+monitoring index for a single local authority. The `local_authority_code` is
+the API's numeric `LocalAuthorityId` (e.g. `"24"` for Merton):
+
+```python
+async with LondonAirClient(timeout=60.0) as client:
+    data = await client.async_get_daily_authority("24")
+
+for site in data.authorities["Merton"].sites:
+    print(site.site_code, site.status)
+```
+
+An unknown authority code, or a date with no data, returns HTTP 400, which
+surfaces as `LondonAirConnectionError`.
+
+> **Note:** as with the group-wide daily feed, the daily scoped endpoints are
+> computed server-side and can take tens of seconds to respond. Construct the
+> client with a longer `timeout` (e.g. `LondonAirClient(timeout=60.0)`).
+
+### Species by code
+
+`async_get_species(code)` looks up a single species by its code:
+
+```python
+async with LondonAirClient() as client:
+    species = await client.async_get_species("NO2")
+
+print(species.name, species.description)
+```
+
+An unknown species code returns HTTP 200 with a `null` `AirQualitySpecies`,
+which surfaces as `LondonAirUpdateError`.
+
 ## Data model
 
 `async_update()` returns a `LondonAirData`; `async_get_daily()` returns a

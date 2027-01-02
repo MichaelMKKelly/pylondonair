@@ -20,7 +20,13 @@ import pytest
 from pylondonair import LondonAirClient
 from pylondonair.const import BASE_URL, DEFAULT_TIMEOUT
 from pylondonair.errors import LondonAirConnectionError, LondonAirUpdateError
-from pylondonair.models import DailyData, HealthAdvice, MonitoringSite, SpeciesInfo
+from pylondonair.models import (
+    DailyData,
+    HealthAdvice,
+    LondonAirData,
+    MonitoringSite,
+    SpeciesInfo,
+)
 
 URL = f"{BASE_URL}/Hourly/MonitoringIndex/GroupName=London/Json"
 DAILY_URL = f"{BASE_URL}/Daily/MonitoringIndex/Latest/GroupName=London/Json"
@@ -28,6 +34,14 @@ DAILY_DATED_URL = f"{BASE_URL}/Daily/MonitoringIndex/GroupName=London/Date=01%20
 SPECIES_URL = f"{BASE_URL}/Information/Species/Json"
 SITES_URL = f"{BASE_URL}/Information/MonitoringSites/GroupName=London/Json"
 HEALTH_ADVICE_URL = f"{BASE_URL}/Information/IndexHealthAdvice/AirQualityIndex=5/Json"
+HOURLY_SITE_URL = f"{BASE_URL}/Hourly/MonitoringIndex/SiteCode=ME2/Json"
+DAILY_SITE_LATEST_URL = f"{BASE_URL}/Daily/MonitoringIndex/Latest/SiteCode=ME2/Json"
+DAILY_SITE_DATED_URL = f"{BASE_URL}/Daily/MonitoringIndex/SiteCode=ME2/Date=01%20Jan%202012/Json"
+DAILY_AUTHORITY_LATEST_URL = f"{BASE_URL}/Daily/MonitoringIndex/Latest/LocalAuthorityId=24/Json"
+DAILY_AUTHORITY_DATED_URL = (
+    f"{BASE_URL}/Daily/MonitoringIndex/LocalAuthorityId=24/Date=01%20Jan%202012/Json"
+)
+SPECIES_CODE_URL = f"{BASE_URL}/Information/Species/SpeciesCode=NO2/Json"
 _LONDON_TZ = ZoneInfo("Europe/London")
 
 
@@ -376,6 +390,246 @@ class TestAsyncGetHealthAdvice:
         client = LondonAirClient(session=session)
         with pytest.raises(LondonAirUpdateError, match="AirQualityIndexHealthAdvice"):
             await client.async_get_health_advice(5)
+
+
+class TestAsyncUpdateSite:
+    async def test_success(self, hourly_site_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(hourly_site_payload)))
+        client = LondonAirClient(session=session)
+        data = await client.async_update_site("ME2")
+        assert isinstance(data, LondonAirData)
+        assert data.group_name == ""
+        assert data.time_to_live == 59
+        assert set(data.authorities) == {"Merton"}
+        me2 = data.authorities["Merton"].sites[0]
+        assert me2.site_code == "ME2"
+        assert me2.number_of_pollutants == 3
+        assert [p.code for p in me2.pollutants] == ["NO2", "PM10", "PM25"]
+        assert session.requests[0][0] == HOURLY_SITE_URL
+
+    async def test_http_404(self) -> None:
+        session = FakeSession(response=FakeResponse(404, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="404"):
+            await client.async_update_site("ME2")
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_update_site("ME2")
+
+    async def test_timeout(self) -> None:
+        session = FakeSession(exception=TimeoutError())
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_update_site("ME2")
+
+    async def test_invalid_json(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "{not valid json"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Invalid JSON"):
+            await client.async_update_site("ME2")
+
+    async def test_payload_not_dict(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "[1, 2, 3]"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_update_site("ME2")
+
+    async def test_null_payload(self) -> None:
+        # An unknown site code returns HTTP 200 with a `null` body.
+        session = FakeSession(response=FakeResponse(200, "null"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_update_site("INVALID")
+
+    async def test_parse_failure(self) -> None:
+        session = FakeSession(response=FakeResponse(200, _body({"not-the-right-shape": True})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="HourlyAirQualityIndex"):
+            await client.async_update_site("ME2")
+
+
+class TestAsyncGetDailySite:
+    async def test_success_latest(self, daily_site_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(daily_site_payload)))
+        client = LondonAirClient(session=session)
+        data = await client.async_get_daily_site("ME2")
+        assert isinstance(data, DailyData)
+        assert data.group_name == ""
+        assert data.time_to_live == 59
+        assert data.monitoring_index_date == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+        assert set(data.authorities) == {"Merton"}
+        me2 = data.authorities["Merton"].sites[0]
+        assert me2.site_code == "ME2"
+        assert me2.number_of_pollutants == 3
+        assert session.requests[0][0] == DAILY_SITE_LATEST_URL
+
+    async def test_success_dated(self, daily_site_dated_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(daily_site_dated_payload)))
+        client = LondonAirClient(session=session)
+        data = await client.async_get_daily_site("ME2", date=datetime(2012, 1, 1))
+        assert isinstance(data, DailyData)
+        assert data.monitoring_index_date == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+        assert session.requests[0][0] == DAILY_SITE_DATED_URL
+
+    async def test_http_400(self) -> None:
+        # An unknown site code (or a date with no data) returns HTTP 400.
+        session = FakeSession(response=FakeResponse(400, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="400"):
+            await client.async_get_daily_site("INVALID")
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_daily_site("ME2")
+
+    async def test_timeout(self) -> None:
+        session = FakeSession(exception=TimeoutError())
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_daily_site("ME2")
+
+    async def test_invalid_json(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "{not valid json"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Invalid JSON"):
+            await client.async_get_daily_site("ME2")
+
+    async def test_payload_not_dict(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "[1, 2, 3]"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_get_daily_site("ME2")
+
+    async def test_parse_failure(self) -> None:
+        session = FakeSession(response=FakeResponse(200, _body({"not-the-right-shape": True})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="DailyAirQualityIndex"):
+            await client.async_get_daily_site("ME2")
+
+
+class TestAsyncGetDailyAuthority:
+    async def test_success_latest(self, daily_authority_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(daily_authority_payload)))
+        client = LondonAirClient(session=session)
+        data = await client.async_get_daily_authority("24")
+        assert isinstance(data, DailyData)
+        assert data.group_name == ""
+        assert set(data.authorities) == {"Merton"}
+        assert [s.site_code for s in data.authorities["Merton"].sites] == [
+            "ME2",
+            "ME9",
+            "MEA",
+            "MEB",
+        ]
+        assert session.requests[0][0] == DAILY_AUTHORITY_LATEST_URL
+
+    async def test_success_dated(self, daily_authority_dated_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(daily_authority_dated_payload)))
+        client = LondonAirClient(session=session)
+        data = await client.async_get_daily_authority("24", date=datetime(2012, 1, 1))
+        assert isinstance(data, DailyData)
+        assert data.monitoring_index_date == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+        assert session.requests[0][0] == DAILY_AUTHORITY_DATED_URL
+
+    async def test_http_400(self) -> None:
+        # An unknown authority code (or a date with no data) returns HTTP 400.
+        session = FakeSession(response=FakeResponse(400, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="400"):
+            await client.async_get_daily_authority("INVALID")
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_daily_authority("24")
+
+    async def test_timeout(self) -> None:
+        session = FakeSession(exception=TimeoutError())
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_daily_authority("24")
+
+    async def test_invalid_json(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "{not valid json"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Invalid JSON"):
+            await client.async_get_daily_authority("24")
+
+    async def test_payload_not_dict(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "[1, 2, 3]"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_get_daily_authority("24")
+
+    async def test_parse_failure(self) -> None:
+        session = FakeSession(response=FakeResponse(200, _body({"not-the-right-shape": True})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="DailyAirQualityIndex"):
+            await client.async_get_daily_authority("24")
+
+
+class TestAsyncGetSpecies:
+    async def test_success(self, species_code_payload: dict[str, Any]) -> None:
+        session = FakeSession(response=FakeResponse(200, _body(species_code_payload)))
+        client = LondonAirClient(session=session)
+        species = await client.async_get_species("NO2")
+        assert isinstance(species, SpeciesInfo)
+        assert species.code == "NO2"
+        assert species.name == "Nitrogen Dioxide"
+        assert species.description
+        assert species.health_effect
+        assert species.link.startswith("http")
+        assert session.requests[0][0] == SPECIES_CODE_URL
+
+    async def test_http_404(self) -> None:
+        session = FakeSession(response=FakeResponse(404, ""))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError, match="404"):
+            await client.async_get_species("NO2")
+
+    async def test_connector_error(self) -> None:
+        session = FakeSession(exception=aiohttp.ClientError("boom"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_species("NO2")
+
+    async def test_timeout(self) -> None:
+        session = FakeSession(exception=TimeoutError())
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirConnectionError):
+            await client.async_get_species("NO2")
+
+    async def test_invalid_json(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "{not valid json"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="Invalid JSON"):
+            await client.async_get_species("NO2")
+
+    async def test_payload_not_dict(self) -> None:
+        session = FakeSession(response=FakeResponse(200, "[1, 2, 3]"))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="not a JSON object"):
+            await client.async_get_species("NO2")
+
+    async def test_null_species(self) -> None:
+        # An unknown species code returns HTTP 200 with a `null`
+        # AirQualitySpecies.
+        session = FakeSession(response=FakeResponse(200, _body({"AirQualitySpecies": None})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="AirQualitySpecies"):
+            await client.async_get_species("INVALID")
+
+    async def test_parse_failure(self) -> None:
+        session = FakeSession(response=FakeResponse(200, _body({"not-the-right-shape": True})))
+        client = LondonAirClient(session=session)
+        with pytest.raises(LondonAirUpdateError, match="AirQualitySpecies"):
+            await client.async_get_species("NO2")
 
 
 class TestAsyncTestConnection:

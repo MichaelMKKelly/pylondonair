@@ -30,11 +30,20 @@ from .parser import (
     parse_health_advice,
     parse_london_air_data,
     parse_monitoring_sites,
+    parse_species,
     parse_species_list,
 )
 
 #: User-Agent identifying this client to the API operator.
 USER_AGENT = f"pylondonair/{__version__}"
+
+
+def _format_date(date: datetime) -> str:
+    """Format a date as ``DD Mon YYYY`` (fixed English month name).
+
+    This is the date format the API's dated endpoints expect (and echo back).
+    """
+    return f"{date.day:02d} {MONTHS[date.month - 1]} {date.year}"
 
 
 class LondonAirClient:
@@ -95,10 +104,9 @@ class LondonAirClient:
             return (
                 f"{self._base_url}/Daily/MonitoringIndex/Latest/GroupName={self._group_name}/Json"
             )
-        date_str = f"{date.day:02d} {MONTHS[date.month - 1]} {date.year}"
         return (
             f"{self._base_url}/Daily/MonitoringIndex/"
-            f"GroupName={self._group_name}/Date={quote(date_str)}/Json"
+            f"GroupName={self._group_name}/Date={quote(_format_date(date))}/Json"
         )
 
     def _species_url(self) -> str:
@@ -112,6 +120,51 @@ class LondonAirClient:
     def _health_advice_url(self, index: int) -> str:
         """Return the index-health-advice URL for the given air-quality index."""
         return f"{self._base_url}/Information/IndexHealthAdvice/AirQualityIndex={index}/Json"
+
+    def _hourly_site_url(self, site_code: str) -> str:
+        """Return the hourly monitoring index URL for a single site."""
+        return f"{self._base_url}/Hourly/MonitoringIndex/SiteCode={quote(site_code)}/Json"
+
+    def _daily_site_url(self, site_code: str, date: datetime | None = None) -> str:
+        """Return the daily monitoring index URL for a single site.
+
+        Args:
+            site_code: The site code (e.g. ``"ME2"``).
+            date: If ``None``, the Latest endpoint is used. Otherwise the
+                dated endpoint, with the date formatted as ``DD Mon YYYY``
+                (URL-encoded).
+        """
+        if date is None:
+            return f"{self._base_url}/Daily/MonitoringIndex/Latest/SiteCode={quote(site_code)}/Json"
+        return (
+            f"{self._base_url}/Daily/MonitoringIndex/"
+            f"SiteCode={quote(site_code)}/Date={quote(_format_date(date))}/Json"
+        )
+
+    def _daily_authority_url(self, local_authority_code: str, date: datetime | None = None) -> str:
+        """Return the daily monitoring index URL for a local authority.
+
+        Args:
+            local_authority_code: The local authority code (the API's
+                ``LocalAuthorityId``, e.g. ``"24"``).
+            date: If ``None``, the Latest endpoint is used. Otherwise the
+                dated endpoint, with the date formatted as ``DD Mon YYYY``
+                (URL-encoded).
+        """
+        if date is None:
+            return (
+                f"{self._base_url}/Daily/MonitoringIndex/Latest/"
+                f"LocalAuthorityId={quote(local_authority_code)}/Json"
+            )
+        return (
+            f"{self._base_url}/Daily/MonitoringIndex/"
+            f"LocalAuthorityId={quote(local_authority_code)}/"
+            f"Date={quote(_format_date(date))}/Json"
+        )
+
+    def _species_code_url(self, code: str) -> str:
+        """Return the species-by-code URL for a single species."""
+        return f"{self._base_url}/Information/Species/SpeciesCode={quote(code)}/Json"
 
     async def _fetch_json(self, url: str) -> dict[str, object]:
         """Fetch a URL and decode its JSON body into a dict.
@@ -240,6 +293,104 @@ class LondonAirClient:
         """
         payload = await self._fetch_json(self._health_advice_url(index))
         return parse_health_advice(payload)
+
+    async def async_update_site(self, site_code: str) -> LondonAirData:
+        """Fetch and parse the hourly monitoring index for a single site.
+
+        Args:
+            site_code: The site code (e.g. ``"ME2"``).
+
+        Returns:
+            The parsed :class:`~pylondonair.models.LondonAirData` (a single
+            authority/site; ``group_name`` is empty for scoped results).
+
+        Raises:
+            LondonAirConnectionError: On network, timeout, or non-2xx errors.
+            LondonAirUpdateError: On a malformed or structurally invalid
+                payload (including an unknown site code, which the API
+                answers with HTTP 200 and a ``null`` body).
+        """
+        payload = await self._fetch_json(self._hourly_site_url(site_code))
+        return parse_london_air_data(payload)
+
+    async def async_get_daily_site(self, site_code: str, date: datetime | None = None) -> DailyData:
+        """Fetch and parse the daily monitoring index for a single site.
+
+        Args:
+            site_code: The site code (e.g. ``"ME2"``).
+            date: If ``None``, the Latest daily index is fetched. Otherwise
+                the daily index for the given date (the API's dated
+                endpoint). The date is formatted as ``DD Mon YYYY`` with
+                fixed English month names.
+
+        Returns:
+            The parsed :class:`~pylondonair.models.DailyData` (a single
+            authority/site; ``group_name`` is empty for scoped results).
+
+        Raises:
+            LondonAirConnectionError: On network, timeout, or non-2xx errors
+                (including an unknown site code or a date with no data, which
+                the API answers with HTTP 400).
+            LondonAirUpdateError: On a malformed or structurally invalid
+                payload.
+
+        Note:
+            The daily feed is computed server-side and can take tens of
+            seconds to respond; consider constructing the client with a
+            longer ``timeout`` (e.g. ``LondonAirClient(timeout=60.0)``).
+        """
+        payload = await self._fetch_json(self._daily_site_url(site_code, date))
+        return parse_daily_data(payload)
+
+    async def async_get_daily_authority(
+        self, local_authority_code: str, date: datetime | None = None
+    ) -> DailyData:
+        """Fetch and parse the daily monitoring index for a local authority.
+
+        Args:
+            local_authority_code: The local authority code (the API's
+                ``LocalAuthorityId``, e.g. ``"24"``).
+            date: If ``None``, the Latest daily index is fetched. Otherwise
+                the daily index for the given date (the API's dated
+                endpoint). The date is formatted as ``DD Mon YYYY`` with
+                fixed English month names.
+
+        Returns:
+            The parsed :class:`~pylondonair.models.DailyData` (all sites for
+            the authority; ``group_name`` is empty for scoped results).
+
+        Raises:
+            LondonAirConnectionError: On network, timeout, or non-2xx errors
+                (including an unknown authority code or a date with no data,
+                which the API answers with HTTP 400).
+            LondonAirUpdateError: On a malformed or structurally invalid
+                payload.
+
+        Note:
+            The daily feed is computed server-side and can take tens of
+            seconds to respond; consider constructing the client with a
+            longer ``timeout`` (e.g. ``LondonAirClient(timeout=60.0)``).
+        """
+        payload = await self._fetch_json(self._daily_authority_url(local_authority_code, date))
+        return parse_daily_data(payload)
+
+    async def async_get_species(self, code: str) -> SpeciesInfo:
+        """Fetch and parse a single species by its code.
+
+        Args:
+            code: The species code (e.g. ``"NO2"``).
+
+        Returns:
+            The parsed :class:`~pylondonair.models.SpeciesInfo`.
+
+        Raises:
+            LondonAirConnectionError: On network, timeout, or non-2xx errors.
+            LondonAirUpdateError: On a malformed or structurally invalid
+                payload (including an unknown species code, which the API
+                answers with HTTP 200 and a ``null`` ``AirQualitySpecies``).
+        """
+        payload = await self._fetch_json(self._species_code_url(code))
+        return parse_species(payload)
 
     async def async_test_connection(self) -> None:
         """Perform a lightweight connection check (GET + status only).

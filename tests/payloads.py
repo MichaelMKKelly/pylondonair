@@ -239,3 +239,39 @@ def load_health_advice_fixture() -> dict[str, Any]:
     """Load the realistic health-advice fixture (deep-copied per call)."""
     raw = json.loads((FIXTURES_DIR / "health_advice.json").read_text(encoding="utf-8"))
     return copy.deepcopy(raw)
+
+
+def load_hourly_site_fixture() -> dict[str, Any]:
+    """Load the realistic hourly single-site fixture (deep-copied per call)."""
+    raw = json.loads((FIXTURES_DIR / "hourly_site.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)
+
+
+def load_daily_site_fixture() -> dict[str, Any]:
+    """Load the realistic daily single-site (Latest) fixture (deep-copied)."""
+    raw = json.loads((FIXTURES_DIR / "daily_site.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)
+
+
+def load_daily_site_dated_fixture() -> dict[str, Any]:
+    """Load the realistic daily single-site (dated) fixture (deep-copied)."""
+    raw = json.loads((FIXTURES_DIR / "daily_site_dated.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)
+
+
+def load_daily_authority_fixture() -> dict[str, Any]:
+    """Load the realistic daily local-authority (Latest) fixture (deep-copied)."""
+    raw = json.loads((FIXTURES_DIR / "daily_authority.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)
+
+
+def load_daily_authority_dated_fixture() -> dict[str, Any]:
+    """Load the realistic daily local-authority (dated) fixture (deep-copied)."""
+    raw = json.loads((FIXTURES_DIR / "daily_authority_dated.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)
+
+
+def load_species_code_fixture() -> dict[str, Any]:
+    """Load the realistic species-by-code fixture (deep-copied per call)."""
+    raw = json.loads((FIXTURES_DIR / "species_code.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(raw)

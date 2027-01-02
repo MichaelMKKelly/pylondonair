@@ -17,6 +17,9 @@ Parsing semantics preserved from the current Home Assistant integration:
   first-in-payload order.
 - All authorities in the payload are returned (keyed by name); the library
   does not hard-code any authority list.
+- The Hourly SiteCode variant uses a lowercase ``"species"`` key and
+  ``@SpeciesName`` (instead of ``"Species"`` / ``@SpeciesDescription``); both
+  forms are accepted, canonical first.
 """
 
 from __future__ import annotations
@@ -167,16 +170,38 @@ def parse_species_list(payload: Mapping[str, object]) -> list[SpeciesInfo]:
     for item in _as_list(species_raw):
         if not isinstance(item, Mapping):
             raise LondonAirUpdateError(f"Species entry is not a JSON object: {type(item).__name__}")
-        species.append(
-            SpeciesInfo(
-                code=_get_str(item, "@SpeciesCode"),
-                name=_get_str(item, "@SpeciesName"),
-                description=_get_str(item, "@Description"),
-                health_effect=_get_str(item, "@HealthEffect"),
-                link=_get_str(item, "@Link"),
-            )
-        )
+        species.append(_parse_species_info(item))
     return species
+
+
+def parse_species(payload: Mapping[str, object]) -> SpeciesInfo:
+    """Parse a raw single-species payload into a :class:`SpeciesInfo` model.
+
+    This is the parser for the species-by-code endpoint
+    (``/Information/Species/SpeciesCode={code}/Json``), which returns a single
+    species object rather than a list.
+
+    Args:
+        payload: The decoded JSON payload (a JSON object).
+
+    Returns:
+        The parsed :class:`~pylondonair.models.SpeciesInfo`.
+
+    Raises:
+        LondonAirUpdateError: If the payload is structurally invalid (missing
+            or non-object ``AirQualitySpecies``, or a missing or non-object
+            ``Species``).
+    """
+    root = payload.get("AirQualitySpecies")
+    if not isinstance(root, Mapping):
+        raise LondonAirUpdateError(
+            "Missing or invalid 'AirQualitySpecies' (expected a JSON object)"
+        )
+
+    species_raw = root.get("Species")
+    if not isinstance(species_raw, Mapping):
+        raise LondonAirUpdateError("Missing or invalid 'Species' (expected a single JSON object)")
+    return _parse_species_info(species_raw)
 
 
 def parse_monitoring_sites(payload: Mapping[str, object]) -> list[MonitoringSite]:
@@ -337,7 +362,13 @@ def _parse_site(raw: object) -> Site:
     longitude_wgs84 = _optional_str(raw, "@LongitudeWGS84")
     updated = _parse_london_datetime(raw.get("@BulletinDate"))
 
-    pollutants = _parse_species(raw.get("Species"))
+    # The Hourly SiteCode variant uses a lowercase ``"species"`` key; the
+    # canonical feeds use ``"Species"``. Accept both, preferring the canonical
+    # key.
+    species_raw = raw.get("Species")
+    if species_raw is None:
+        species_raw = raw.get("species")
+    pollutants = _parse_species(species_raw)
     status = _site_status(pollutants)
 
     return Site(
@@ -367,7 +398,12 @@ def _parse_species(raw: object) -> tuple[Pollutant, ...]:
         if band == NO_DATA_BAND:
             continue
         code = _get_str(species_raw, "@SpeciesCode")
+        # The Hourly SiteCode variant uses ``@SpeciesName`` instead of
+        # ``@SpeciesDescription``; fall back to it when the canonical key is
+        # absent.
         description = _get_str(species_raw, "@SpeciesDescription")
+        if not description:
+            description = _get_str(species_raw, "@SpeciesName")
         index = _get_str(species_raw, "@AirQualityIndex")
         index_source = _optional_str(species_raw, "@IndexSource")
         pollutants.append(
@@ -381,6 +417,17 @@ def _parse_species(raw: object) -> tuple[Pollutant, ...]:
             )
         )
     return tuple(pollutants)
+
+
+def _parse_species_info(item: Mapping[str, object]) -> SpeciesInfo:
+    """Parse a single species-list entry into a :class:`SpeciesInfo`."""
+    return SpeciesInfo(
+        code=_get_str(item, "@SpeciesCode"),
+        name=_get_str(item, "@SpeciesName"),
+        description=_get_str(item, "@Description"),
+        health_effect=_get_str(item, "@HealthEffect"),
+        link=_get_str(item, "@Link"),
+    )
 
 
 def _derive_site_name(full_name: str) -> str:

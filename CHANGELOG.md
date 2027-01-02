@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2027-01-02
+
+### Added
+
+- Scoped (single-site / single-authority / single-species) queries:
+  - `LondonAirClient.async_update_site(site_code)`: fetches and parses the
+    hourly monitoring index for a single site.
+  - `LondonAirClient.async_get_daily_site(site_code, date=None)`: fetches and
+    parses the daily monitoring index for a single site. `date=None` uses the
+    Latest endpoint; a `datetime` uses the dated endpoint.
+  - `LondonAirClient.async_get_daily_authority(local_authority_code,
+    date=None)`: fetches and parses the daily monitoring index for a single
+    local authority. `local_authority_code` is the API's numeric
+    `LocalAuthorityId` (e.g. `"24"` for Merton).
+  - `LondonAirClient.async_get_species(code)`: fetches and parses a single
+    species by its code.
+- `parse_species(payload)`: parses the species-by-code payload into a single
+  `SpeciesInfo`.
+
+### Notes
+
+- Scoped results carry an empty `group_name` (`""`): the API does not echo a
+  `@GroupName` for scoped endpoints.
+- Error behaviour for an unknown code:
+  - The hourly single-site and species-by-code endpoints return HTTP 200 with
+    a `null` body, surfaced as `LondonAirUpdateError`.
+  - The daily single-site and single-authority endpoints return HTTP 400
+    (also for a date with no data), surfaced as
+    `LondonAirConnectionError`.
+- The Hourly single-site endpoint uses a lowercase `"species"` key and
+  `@SpeciesName` (instead of `"Species"` / `@SpeciesDescription`); the parser
+  handles both.
+- The daily scoped endpoints are computed server-side and can take tens of
+  seconds to respond; construct the client with a longer `timeout`
+  (e.g. `LondonAirClient(timeout=60.0)`).
+- This release is additive and non-breaking; the existing group-wide feed
+  APIs are unchanged.
+
 ## [0.3.0] - 2027-01-01
 
 ### Added

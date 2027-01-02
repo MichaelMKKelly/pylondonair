@@ -37,10 +37,17 @@ from pylondonair.parser import (
     parse_health_advice,
     parse_london_air_data,
     parse_monitoring_sites,
+    parse_species,
     parse_species_list,
 )
 from tests.payloads import (
+    load_daily_authority_dated_fixture,
+    load_daily_authority_fixture,
     load_daily_fixture,
+    load_daily_site_dated_fixture,
+    load_daily_site_fixture,
+    load_hourly_site_fixture,
+    load_species_code_fixture,
     make_authority,
     make_daily_payload,
     make_health_advice_entry,
@@ -119,6 +126,30 @@ class TestParseLondonAirData:
         assert su1.site_name == "High Street"
         assert su1.number_of_pollutants == 2  # "No data" O3 skipped
         assert [p.code for p in su1.pollutants] == ["PM10", "NO2"]
+
+    def test_hourly_site_fixture(self) -> None:
+        # The Hourly SiteCode variant uses a lowercase "species" key and
+        # @SpeciesName (instead of "Species" / @SpeciesDescription). This
+        # fixture guards that the parser extracts the pollutants correctly.
+        data = parse_london_air_data(load_hourly_site_fixture())
+        assert isinstance(data, LondonAirData)
+        assert data.group_name == ""  # no @GroupName in the scoped payload
+        assert data.time_to_live == 59
+        assert set(data.authorities) == {"Merton"}
+
+        merton = data.authorities["Merton"]
+        assert merton.code == "24"
+        assert len(merton.sites) == 1
+        me2 = merton.sites[0]
+        assert me2.site_code == "ME2"
+        assert me2.site_name == "Merton Road"
+        assert me2.number_of_pollutants == 3
+        assert [p.code for p in me2.pollutants] == ["NO2", "PM10", "PM25"]
+        # Descriptions come from @SpeciesName (the quirk fallback).
+        assert me2.pollutants[0].description == "Nitrogen Dioxide"
+        assert me2.pollutants[0].summary == "NO2 is Low"
+        assert me2.status == "Low"
+        assert me2.updated == datetime(2027, 1, 2, 4, 0, 0, tzinfo=_LONDON_TZ)
 
     def test_missing_hourly_index(self) -> None:
         with pytest.raises(LondonAirUpdateError, match="HourlyAirQualityIndex"):
@@ -236,6 +267,49 @@ class TestParseDailyData:
         assert bq9.site_name == "Slade Green FIDAS"
         assert bq9.latitude_wgs84 == "6704140.10457"
         assert bq9.number_of_pollutants == 2
+
+    def test_daily_site_fixture(self) -> None:
+        # Daily single-site (Latest): single-object LocalAuthority and Site,
+        # no @GroupName, ISO @MonitoringIndexDate.
+        data = parse_daily_data(load_daily_site_fixture())
+        assert isinstance(data, DailyData)
+        assert data.group_name == ""
+        assert data.time_to_live == 59
+        assert data.monitoring_index_date == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+        assert set(data.authorities) == {"Merton"}
+        merton = data.authorities["Merton"]
+        assert len(merton.sites) == 1
+        me2 = merton.sites[0]
+        assert me2.site_code == "ME2"
+        assert me2.number_of_pollutants == 3
+        assert [p.code for p in me2.pollutants] == ["NO2", "PM10", "PM25"]
+
+    def test_daily_site_dated_fixture(self) -> None:
+        # Dated single-site: @MonitoringIndexDate echoed as "DD Mon YYYY".
+        data = parse_daily_data(load_daily_site_dated_fixture())
+        assert data.monitoring_index_date == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+        assert set(data.authorities) == {"Merton"}
+        assert len(data.authorities["Merton"].sites) == 1
+
+    def test_daily_authority_fixture(self) -> None:
+        # Daily local-authority (Latest): single authority, multiple sites.
+        data = parse_daily_data(load_daily_authority_fixture())
+        assert data.group_name == ""
+        assert set(data.authorities) == {"Merton"}
+        merton = data.authorities["Merton"]
+        assert [s.site_code for s in merton.sites] == ["ME2", "ME9", "MEA", "MEB"]
+
+    def test_daily_authority_dated_fixture(self) -> None:
+        # Dated local-authority: @MonitoringIndexDate echoed as "DD Mon YYYY".
+        data = parse_daily_data(load_daily_authority_dated_fixture())
+        assert data.monitoring_index_date == datetime(2026, 12, 31, tzinfo=_LONDON_TZ)
+        assert set(data.authorities) == {"Merton"}
+        assert [s.site_code for s in data.authorities["Merton"].sites] == [
+            "ME2",
+            "ME9",
+            "MEA",
+            "MEB",
+        ]
 
     def test_missing_daily_index(self) -> None:
         with pytest.raises(LondonAirUpdateError, match="DailyAirQualityIndex"):
@@ -510,6 +584,35 @@ class TestParseSpeciesList:
     def test_species_not_object(self) -> None:
         with pytest.raises(LondonAirUpdateError, match="Species entry is not a JSON object"):
             parse_species_list(make_species_payload(["not-a-dict"]))
+
+
+class TestParseSpecies:
+    def test_full_payload(self) -> None:
+        # The species-by-code endpoint returns a single species object.
+        species = parse_species(load_species_code_fixture())
+        assert isinstance(species, SpeciesInfo)
+        assert species.code == "NO2"
+        assert species.name == "Nitrogen Dioxide"
+        assert species.description
+        assert species.health_effect
+        assert species.link.startswith("http")
+
+    def test_missing_root(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'AirQualitySpecies'"):
+            parse_species({})
+
+    def test_root_not_dict(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'AirQualitySpecies'"):
+            parse_species({"AirQualitySpecies": []})
+
+    def test_missing_species_key(self) -> None:
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'Species'"):
+            parse_species({"AirQualitySpecies": {}})
+
+    def test_species_not_object(self) -> None:
+        # A list (rather than a single object) is rejected for by-code.
+        with pytest.raises(LondonAirUpdateError, match="Missing or invalid 'Species'"):
+            parse_species({"AirQualitySpecies": {"Species": []}})
 
 
 class TestParseMonitoringSites:
